@@ -42,7 +42,7 @@ def register_tools(mcp,workspace):
 
     @mcp.tool(annotations=read)
     def engineering_document_schema()->dict:
-        """Read report/vector-sheet, metadata, symbol legend and PDF-check contracts.
+        """Read report, vector-sheet, table, metadata, legend and PDF-check contracts.
         Generated working layouts still need applicable SPDS form/font/symbol review;
         PDF tests report only their exact selected pages and explicit criteria."""
         return schema()
@@ -51,15 +51,17 @@ def register_tools(mcp,workspace):
     async def build_engineering_document(project_id:str,document_id:str,title:str,metadata:dict,
             basis:str,request_id:str,calculations:list[dict]|None=None,pages:list[dict]|None=None,
             symbols:list[dict]|None=None,sources:list[dict]|None=None,assumptions:list[str]|None=None,
-            expected_revision:int=0,reason:str='')->dict:
-        """Create a local PDF calculation report and/or vector drawing sheets with a frame,
+            expected_revision:int=0,reason:str='',tables:list[dict]|None=None)->dict:
+        """Create a local PDF calculation report, vector sheets or paginated tables with a frame,
         metadata and same-sheet symbol legends. Read engineering_document_schema first.
+        Tables repeat headers and support section labels and optional row source references.
+        Editable table data is saved beside the generated PDF.
         Pin calculation IDs and revisions; do not invent signed approvals or normative
         symbol provenance. Outputs and manifests stay in this project's export folder.
         The working layout does not certify every corrected SPDS form or statutory requirement."""
         return await asyncio.to_thread(EngineeringDocuments(workspace,project_id).build,
             document_id,title,metadata,calculations or [],pages or [],symbols or [],basis,
-            sources or [],assumptions or [],request_id,expected_revision,reason)
+            sources or [],assumptions or [],request_id,expected_revision,reason,tables)
 
     @mcp.tool(annotations=write)
     async def check_engineering_document(project_id:str,check_id:str,title:str,pages:list[int],

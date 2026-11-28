@@ -290,7 +290,7 @@ def xls_units(data,start,limit):
     finally:book.release_resources()
 
 
-def pdf_units(pdf, start, limit):
+def pdf_units(pdf, start, limit, table_reader=None):
     from .document_tables import detect, table_matrix, navigation
     from .design_navigation import TITLE_BLOCK_PROFILE, title_block_hints
     from .measurements import COORDINATES
@@ -309,6 +309,11 @@ def pdf_units(pdf, start, limit):
         unit['title_block_profile'] = TITLE_BLOCK_PROFILE
         if not text.strip(): unit['warnings'].append('no_text_layer_OCR_or_visual_read_required')
         try:
+            exact = table_reader(page, index + 1) if table_reader else None
+            if exact is not None:
+                unit['tables'] = [exact]
+                output.append(unit)
+                continue
             for ordinal,t in enumerate(detect(page).tables,1):
                 matrix = table_matrix(t); rows = []
                 for rn, values in enumerate(matrix,1):

@@ -1,0 +1,61 @@
+.spec-editor {color: var(--ink); font-size: 13px;}
+.shell footer[hidden] {display:none;}
+.spec-editor-bar {display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--line);}
+.spec-editor-actions {display:flex; align-items:center; flex-wrap:wrap; gap:6px;}
+.spec-editor-picker {display:flex; align-items:center; gap:8px; font-weight:600;}
+.spec-editor-picker select {max-width:min(38vw,360px);}
+.spec-editor-bar [data-save-state] {margin-left:auto; color:var(--muted); min-width:72px; font-size:12px;}
+.spec-editor .button {gap:4px;}
+.spec-editor .button:disabled {opacity:.45; cursor:default;}
+.spec-editor .button:disabled:hover {background:var(--paper); border-color:var(--line);}
+.spec-editor .rvt-primary {min-height:40px; padding:8px 14px; font-size:13px;}
+.spec-editor-stamp {border-bottom:1px solid var(--line);}
+.spec-editor-stamp summary {padding:11px 16px; cursor:pointer; font-weight:600;}
+.spec-editor-stamp summary span {margin-left:8px; color:var(--muted); font-weight:400;}
+.spec-editor-fields {display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; padding:2px 16px 14px;}
+.spec-editor-fields label,.spec-editor-dialog-fields label:not(.spec-editor-candidate) {display:grid; gap:4px; color:var(--muted);}
+.spec-editor input:not([type=checkbox]),.spec-editor textarea {font:inherit; min-width:0;}
+.spec-editor input:not([type=checkbox]) {border:1px solid var(--line); border-radius:6px; padding:8px; min-height:40px; width:100%; color:var(--ink);}
+.spec-editor-grid {overflow:auto; max-height:min(64vh,760px);}
+.spec-editor-grid table {table-layout:fixed; min-width:1010px;}
+.spec-editor-grid th {position:sticky; top:0; z-index:1; background:#f6f9fc; white-space:normal; line-height:1.3; padding:8px 5px; color:var(--ink); font-weight:600; text-align:center; border-right:1px solid var(--line);}
+.spec-editor-grid td {padding:0; border-right:1px solid var(--line); vertical-align:middle;}
+.spec-editor-grid td:first-child,.spec-editor-grid td:last-child {text-align:center;}
+.spec-editor-grid input[type=checkbox] {width:16px; height:16px; accent-color:var(--accent);}
+.spec-editor-grid td textarea {display:block; width:100%; min-height:40px; border:0; border-radius:0; background:transparent; color:var(--ink); padding:8px 7px; resize:vertical; font-size:12px; line-height:1.45;}
+.spec-editor-grid textarea:focus {outline:2px solid var(--accent); outline-offset:-2px; background:var(--paper);}
+.spec-editor-grid tr[aria-selected=true] {background:var(--soft);}
+.spec-editor-grid .spec-editor-section {background:#f5f8fb;}
+.spec-editor-grid .spec-editor-section textarea {font-weight:600;}
+.spec-editor-grid .spec-editor-grid-empty {padding:22px 16px; text-align:left; color:var(--muted);}
+.spec-editor-select {width:36px;}
+.spec-editor-source {width:72px;}
+.spec-editor-col-position,.spec-editor-col-unit,.spec-editor-col-quantity {width:60px;}
+.spec-editor-col-mass,.spec-editor-col-code {width:76px;}
+.spec-editor-col-type {width:15%;}
+.spec-editor-col-supplier {width:10%;}
+.spec-editor-col-note {width:12%;}
+.spec-editor-result {border:0; justify-content:space-between; font-variant-numeric:tabular-nums;}
+.spec-editor-message {margin:0; padding:10px 16px; border-top:1px solid var(--line); color:var(--muted);}
+.spec-editor-error {color:var(--warn); background:var(--warnbg);}
+.spec-editor-empty {padding:42px 20px; text-align:center;}
+.spec-editor-empty strong {font-size:16px;}
+.spec-editor-empty p {color:var(--muted);}
+.spec-editor-dialog {max-height:86vh;}
+.spec-editor-dialog .panel-head {position:sticky; top:0; z-index:2; background:var(--paper); padding:10px 16px;}
+.spec-editor-dialog-fields {display:grid; gap:12px; padding:14px 16px;}
+.spec-editor-dialog-fields p {margin:0; overflow-wrap:anywhere;}
+.spec-editor-dialog-fields summary {cursor:pointer; font-weight:600; padding:4px 0;}
+.spec-editor-range {display:flex; gap:10px;}
+.spec-editor-doc {display:flex; width:100%; margin:4px 0; justify-content:start; white-space:normal; text-align:left; overflow-wrap:anywhere;}
+.spec-editor-candidate {display:flex; align-items:center; gap:8px; min-height:42px; padding:4px 8px; border-bottom:1px solid var(--line);}
+.spec-editor-candidate small {display:block; color:var(--muted);}
+.spec-editor-warnings {color:var(--warn); margin:8px;}
+.spec-editor-comparison-row {display:grid; gap:6px; padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere;}
+.spec-editor-comparison-row button {justify-self:start;}
+.spec-editor-comparison-row ul {margin:0; padding-left:20px;}
+[data-comparison-results]>details {margin-bottom:8px;}
+.spec-editor-dialog [role="alert"] {padding:10px 16px; color:var(--warn);}
+.spec-editor-preview {background:var(--bg); padding:12px;}
+.spec-editor-preview svg {display:block; width:100%; height:auto; border:1px solid var(--line);}
+@media (max-width:680px) {.spec-editor-bar {padding:9px;}.spec-editor-picker {width:100%;}.spec-editor-picker select {max-width:none;flex:1;}.spec-editor-release {margin-left:auto;}}

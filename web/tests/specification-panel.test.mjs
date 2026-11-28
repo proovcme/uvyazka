@@ -51,7 +51,7 @@ test('GOST form uses the selected equipment, confirms only clicked bindings and 
  host.querySelector('[aria-label="Настроить графу Наименование и техническая характеристика"]').click();
  assert.match(host.querySelector('.gost-drawer').textContent,/Прочитано 1 из 1/);
  button(host,'Подтвердить этот источник').click();
- host.querySelector('[aria-label="Настроить графу Кол."]').click();
+ host.querySelector('[aria-label="Настроить графу Количество"]').click();
  const quantity=host.querySelector('.gost-drawer input[type=checkbox]');quantity.checked=true;quantity.dispatchEvent(new win.Event('change'));
  button(host,'Реквизиты листа').click();
  const metadata=[...host.querySelectorAll('.gost-drawer label')].find(l=>l.textContent==='Обозначение документа').querySelector('input');metadata.value='ТЕСТ-ОВ.СО';metadata.dispatchEvent(new win.Event('input'));assert.equal(metadata.isConnected,true);

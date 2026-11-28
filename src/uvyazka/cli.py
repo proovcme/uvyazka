@@ -35,6 +35,8 @@ def main(argv: list[str] | None = None):
     p = sub.add_parser("client-config"); p.add_argument("client", choices=["codex", "claude-desktop", "gemini-cli"])
     p = sub.add_parser("dashboard"); p.add_argument("--port", type=int, default=8772)
     p = sub.add_parser("export-skills"); p.add_argument("destination")
+    p = sub.add_parser("build-document", help="Build a project PDF from a JSON recipe or local CSV tables")
+    p.add_argument("project_id"); p.add_argument("recipe", type=Path)
     args = parser.parse_args(argv); workspace = Workspace(args.home)
     try:
         if args.action == "client-config":
@@ -68,6 +70,20 @@ def main(argv: list[str] | None = None):
                 target = destination / p.relative_to(source); target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(p, target)
             result = {"destination": str(destination), "skills": len(list(source.glob("*/SKILL.md"))), "note": "Configure the target client's skill mechanism separately."}
+        elif args.action == "build-document":
+            from .engineering_documents import EngineeringDocuments
+            from .engineering_table_layout import load_recipe
+            recipe = load_recipe(args.recipe)
+            mandatory = {"document_id", "title", "metadata", "basis", "request_id"}
+            defaults = {"calculations": [], "pages": [], "symbols": [], "sources": [], "assumptions": []}
+            if not mandatory <= recipe.keys() or recipe.keys() - mandatory - defaults.keys() - {"tables", "expected_revision", "reason"}:
+                raise ValueError("Invalid document recipe fields; see docs/ENGINEERING_WORK.md")
+            item = EngineeringDocuments(workspace, args.project_id).build(**(defaults | recipe))
+            generation = item["data"]["generation"]
+            result = {"document_id": item["item_id"], "revision": item["revision"],
+                      "pdf": generation["artifact"], "page_count": len(generation["pages"])}
+            if generation.get("table_data"):
+                result["table_data"] = generation["table_data"]["artifact"]
         elif args.action == "add-project":
             result = workspace.create_project(args.project_id, args.name, args.source_root, args.location)
         elif args.action == "scan":

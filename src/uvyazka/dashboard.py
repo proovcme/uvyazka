@@ -63,6 +63,9 @@ def make_handler(workspace: Workspace):
                 return self.send({"error": "Loopback host required"}, status=403)
             request = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(request.query).items()}
             try:
+                if request.path.startswith('/api/specifications/'):
+                    from .specification_editor_http import serve_get as specification_get
+                    return specification_get(self, workspace, uploads.token, request.path, q)
                 if request.path == RVT_SCENE_PATH:
                     return self.send(rvt_scenes.config(uploads.token))
                 from .desktop_http import serve_get as desktop_get
@@ -99,11 +102,12 @@ def make_handler(workspace: Workspace):
                 static.update({"/search.js": ("search.js", "text/javascript"), "/search.css": ("search.css", "text/css")})
                 static['/norms.js'] = ('norms.js', 'text/javascript')
                 static.update({'/model-data.js': ('model-data.js', 'text/javascript'), '/model-data.css': ('model-data.css', 'text/css')})
+                static['/specification-editor.css'] = ('specification-editor.css', 'text/css')
                 if request.path in static:
                     name, mime = static[request.path]
                     return self.send((STATIC / name).read_bytes(), mime + "; charset=utf-8")
                 if request.path == "/api/projects":
-                    return self.send(workspace.list_projects())
+                    return self.send(workspace.list_projects(include_status=q.get('light') != '1'))
                 project_id = q.get("project_id", ""); workspace.project(project_id)
                 if request.path.startswith("/api/coordination/"):
                     from .coordination import Coordination
@@ -172,13 +176,14 @@ def make_handler(workspace: Workspace):
             viewer_workspace = request.path == '/api/viewer/workspace'
             catalogue = request.path == '/api/rvt/catalog'
             structure = request.path.startswith('/api/structure/')
+            specifications = request.path.startswith('/api/specifications/')
             semantic = request.path=='/api/semantic/build'
             model_data = request.path in {'/api/models/read','/api/models/table'}
             rvt_scene = request.path == RVT_SCENE_PATH
             norms = request.path.startswith('/norms/api/')
             review3d = request.path.startswith('/api/review3d/')
             desktop = request.path=='/api/desktop/backup' and getattr(self.server,'desktop_embed',False)
-            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms:
+            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms:
                 return self.send({"error": "Use explicit MCP tools for observations"}, status=405)
             origin=self.headers.get('Origin')
             from .desktop_http import ORIGINS
@@ -222,6 +227,10 @@ def make_handler(workspace: Workspace):
                     from .structure_http import serve_post as structure_post
                     query={k:v[0] for k,v in parse_qs(request.query).items()}
                     return structure_post(self,workspace,request.path,query)
+                if specifications:
+                    from .specification_editor_http import serve_post as specification_post
+                    query = {k: v[0] for k, v in parse_qs(request.query).items()}
+                    return specification_post(self, workspace, request.path, query)
                 if catalogue:
                     from .construction.rvt_catalog_http import serve_post as catalog_post
                     query={k:v[0] for k,v in parse_qs(request.query).items()}

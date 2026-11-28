@@ -228,16 +228,133 @@ def test_stdio_calculate_build_check_and_restart(project):
                         await call('run_engineering_calculation',project_id='p',calculation_id='protocol',
                             title='Синтетический расчёт',method='electrical_current',inputs=electrical(),
                             basis='Synthetic protocol test',assumptions=['Synthetic inputs'],request_id='protocol-run')
-                        assert (await call('engineering_document_schema'))['formats']['A4']==[210,297]
+                        schema = await call('engineering_document_schema')
+                        assert schema['formats']['A4'] == [210, 297]
+                        assert schema['tables']['max_rows_total'] >= 1351
                         await call('build_engineering_document',project_id='p',document_id='protocol-report',
                             title='Синтетический отчёт',metadata=metadata(),basis='Synthetic protocol test',
-                            calculations=[{'calculation_id':'protocol','revision':1}],request_id='protocol-build')
+                            calculations=[{'calculation_id':'protocol','revision':1}],request_id='protocol-build',
+                            tables=[{'title':'Перечень оборудования','format':'A4',
+                                     'columns':[{'title':'Позиция'}],'rows':[{'cells':['Позиция А-01']}]}])
                     else:
                         saved=await call('get_engineering_work',project_id='p',kind='calculation',item_id='protocol')
                         assert saved['items'][0]['data']['inputs']==electrical()
+                        report = await call('get_engineering_work',project_id='p',kind='document',item_id='protocol-report')
+                        table_page = next(page['page_number'] for page in report['items'][0]['data']['generation']['pages']
+                                          if 'table' in page)
                         checked=await call('check_engineering_document',project_id='p',check_id='protocol-check',
-                            title='Synthetic persisted PDF check',pages=[1],document_id='protocol-report',
-                            requirements=[{'kind':'required_text','text':'DEMO-E-01','basis':'Declared designation'}],
+                            title='Synthetic persisted PDF check',pages=[table_page],document_id='protocol-report',
+                            requirements=[{'kind':'required_text','text':'Позиция А-01','basis':'Synthetic table row'}],
                             basis='Synthetic protocol test',request_id='protocol-check')
                         assert checked['data']['counts']['met']==1
     asyncio.run(asyncio.wait_for(exercise(),timeout=45))
+
+def test_paginated_tables_preserve_rows_and_pinned_evidence(project):
+    fitz = pytest.importorskip("pymupdf")
+    w, original, _ = project
+    source_pdf = original.parent / "synthetic-table.pdf"
+    with fitz.open() as pdf:
+        pdf.new_page()
+        pdf.new_page()
+        pdf.save(source_pdf)
+    scan(w, "p")
+    record = w.find_documents("p", query=source_pdf.name)["documents"][0]
+    anchor = {"doc_id": record["doc_id"], "sha256": record["sha256"], "reason": "Synthetic row reference"}
+    rows = [{"section": "Система Альфа"}] + [
+        {"cells": [f"ID{i:04d}END", "Синтетический текст " * 5, None],
+         "source": {"index": 1, "page_number": 2}}
+        for i in range(1351)
+    ]
+    table = {"title": "Синтетическая спецификация", "notes": ["Рабочий макет для проверки"],
+             "columns": [{"title": "Поз."}, {"title": "Наименование", "width": 4},
+                         {"title": "Примечание", "width": 2}], "rows": rows}
+    docs = EngineeringDocuments(w, "p")
+    kwargs = dict(calculations=[], tables=[table], sources=[anchor])
+    initial = build(docs, **kwargs)
+    assert build(docs, **kwargs)["revision"] == 1
+    generation = initial["data"]["generation"]
+    coverage = [x["table"] for x in generation["pages"]]
+    assert len(coverage) > 2 and coverage[0]["first_row"] == 1
+    assert coverage[-1]["last_row"] == len(rows)
+    assert all(one["last_row"] + 1 == two["first_row"] for one, two in zip(coverage, coverage[1:]))
+    with fitz.open(generation["artifact"]) as pdf:
+        first = pdf[0].get_text()
+        assert "Рабочий макет" in first and "synthetic-table.pdf" in first
+        assert "Система Альфа — продолжение" in pdf[1].get_text()
+        for page in pdf:
+            assert "Наименование" in page.get_text()
+        text = "\n".join(page.get_text() for page in pdf)
+        assert all(text.count(f"ID{i:04d}END") == 1 for i in range(1351))
+        assert text.count("[1, с. 2]") == 1351
+    snapshot = Path(generation["table_data"]["artifact"])
+    assert json.loads(snapshot.read_text(encoding="utf-8"))["tables"][0]["rows"][1]["cells"][-1] == ""
+    snapshot.write_text("{}", encoding="utf-8")
+    assert not EngineeringWork(w, "p").get("document", "report")["items"][0]["current_artifact"]
+    with pytest.raises(ValueError, match="table data changed"):
+        build(docs, **kwargs)
+
+
+def test_table_rejects_orphan_heading_wrong_cell_count_and_missing_source(project):
+    pytest.importorskip("pymupdf")
+    w, _, _ = project
+    base = {"title": "Synthetic table", "columns": [{"title": "A"}, {"title": "B"}]}
+    docs = EngineeringDocuments(w, "p")
+    for rows, error in [
+        ([{"section": "Empty"}], "at least one"),
+        ([{"cells": ["only one"]}], "one cell per column"),
+        ([{"cells": ["1", "2"], "source": {"index": 1}}], "pinned request source"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            build(docs, calculations=[], tables=[{**base, "rows": rows}], assumptions=["Synthetic"])
+
+
+def test_parallel_table_retries_use_one_complete_bundle(project, monkeypatch):
+    pytest.importorskip("pymupdf")
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uvyazka import engineering_documents
+
+    w, _, _ = project
+    barrier = Barrier(2, timeout=10)
+    publish = engineering_documents.publish_table_bundle
+
+    def publish_together(*args):
+        barrier.wait()
+        return publish(*args)
+
+    monkeypatch.setattr(engineering_documents, "publish_table_bundle", publish_together)
+    docs = EngineeringDocuments(w, "p")
+    table = {"title": "Synthetic table", "columns": [{"title": "A"}], "rows": [{"cells": ["1"]}]}
+
+    def run_build():
+        return build(docs, calculations=[], tables=[table], assumptions=["Synthetic data"])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(run_build)
+        second = pool.submit(run_build)
+        initial, retry = first.result(), second.result()
+    assert initial["revision"] == retry["revision"] == 1
+    assert initial["data"]["generation"] == retry["data"]["generation"]
+    assert EngineeringWork(w, "p").get("document", "report")["items"][0]["current_artifact"]
+
+
+def test_cli_build_document_from_local_csv(project, capsys):
+    pytest.importorskip("pymupdf")
+    from uvyazka.cli import main
+    w, original, _ = project
+    fixture = original.parent / "table-input.csv"
+    fixture.write_text('Position;Name;Qty\nT1;"Part; quoted";1,25\nT2;Blank;\n', encoding="utf-8-sig")
+    recipe = {
+        "document_id": "csv-doc", "title": "Synthetic CSV document", "metadata": metadata(),
+        "basis": "Synthetic CSV recipe", "request_id": "csv-1", "assumptions": ["Synthetic data"],
+        "tables": [{"title": "Input table", "csv": fixture.name, "delimiter": ";"}],
+    }
+    path = original.parent / "recipe.json"
+    path.write_text(json.dumps(recipe), encoding="utf-8")
+    main(["--home", str(w.home), "build-document", "p", str(path)])
+    result = json.loads(capsys.readouterr().out)
+    assert result["page_count"] == 1
+    assert Path(result["pdf"]).is_file()
+    data = json.loads(Path(result["table_data"]).read_text(encoding="utf-8"))
+    assert data["tables"][0]["rows"] == [{"cells": ["T1", "Part; quoted", "1,25"]},
+                                       {"cells": ["T2", "Blank", ""]}]

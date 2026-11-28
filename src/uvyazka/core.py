@@ -165,13 +165,16 @@ class Workspace:
             self._create_project(db, project_id, name, root)
         return {"project": self.project(project_id), "reused": False}
 
-    def list_projects(self) -> dict:
+    def list_projects(self, *, include_status: bool = True) -> dict:
         with connection(self.registry, readonly=True) as db:
             rows = [dict(r) for r in db.execute("select * from projects order by created_at,project_id")]
         result = []
         for row in rows:
             item = {k: row[k] for k in ("project_id", "name", "location")}
             item["id"] = item["project_id"]
+            if not include_status:
+                result.append(item)
+                continue
             try:
                 status = self.project_status(row["project_id"])
                 item.update(status="ready", counts=status["counts"], questions=status["questions"], snapshot_created=status["snapshot"]["snapshot_created"])

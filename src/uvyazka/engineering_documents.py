@@ -6,15 +6,15 @@ Checks inspect actual PDF bytes against the caller's applicable criteria.
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from .core import digest, encode
 from .document_tables import bounded, fingerprint, number
 from .engineering_work import EngineeringWork, identifier
 from .engineering_calculations import LABELS, METHODS
+from .engineering_table_layout import FORMATS, MAX_BYTES, MM, SCHEMA as TABLE_SCHEMA, draw_table, normalize_tables
 
-MM=72/25.4
-FORMATS={'A4':(210,297),'A3':(420,297)}
 LAYOUT='engineering-review-layout-v1'
 
 
@@ -23,6 +23,7 @@ def schema():
         'metadata':'designation, project, stage, organization: nonempty text. Optional developer/checker names; signatures are never generated.',
         'calculations':'Up to 20 {calculation_id,revision}; exact stored cases become a paginated calculation report.',
         'pages':'Up to 30 {format:A4|A3,title,entities:[...]}; each entity is one of the contracts below.',
+        'tables': TABLE_SCHEMA,
         'entities':{
             'line':{'type':'line','points_mm':[[30,30],[80,30]],'width_mm':0.25},
             'rectangle':{'type':'rectangle','rect_mm':[30,35,80,55],'width_mm':0.25},
@@ -37,6 +38,43 @@ def schema():
             'minimum_font_size':'minimum_pt,basis; PDF em size, not measured cap height; optional region_mm',
             'required_text':'text,basis; optional region_mm in unrotated PDF mm'},
         'limits':'No arbitrary executable code, original edits, forged signatures or automatic statutory approval. Unknown check kinds remain unchecked.'}
+
+
+def read_generation(target, manifest, table_payload):
+    if not target.is_file() or not manifest.is_file():
+        raise ValueError('Generated artifact is incomplete; inspect it before rebuilding')
+    generation = json.loads(manifest.read_text(encoding='utf-8'))
+    if generation.get('artifact') != str(target) or generation.get('sha256') != digest(target):
+        raise ValueError('Generated artifact changed; inspect it before rebuilding')
+    if table_payload:
+        table_file = target.with_suffix('.tables.json')
+        table_record = generation.get('table_data', {})
+        if (table_record.get('artifact') != str(table_file) or not table_file.is_file()
+                or table_record.get('sha256') != digest(table_file)
+                or table_file.read_text(encoding='utf-8') != table_payload):
+            raise ValueError('Generated table data changed; inspect it before rebuilding')
+    return generation
+
+
+def publish_table_bundle(pdf, target, manifest, generation, table_payload):
+    bundle = target.parent
+    with TemporaryDirectory(dir=bundle.parent) as temp:
+        staging = Path(temp) / 'release'
+        staging.mkdir()
+        staged_pdf = staging / target.name
+        pdf.save(staged_pdf, garbage=4, deflate=True)
+        table_file = target.with_suffix('.tables.json')
+        staged_table = staging / table_file.name
+        staged_table.write_text(table_payload, encoding='utf-8')
+        generation['sha256'] = digest(staged_pdf)
+        generation['table_data'] = {'artifact': str(table_file), 'sha256': digest(staged_table)}
+        (staging / manifest.name).write_text(encode(generation), encoding='utf-8')
+        try:
+            staging.rename(bundle)
+        except OSError:
+            if not bundle.is_dir():
+                raise
+    return read_generation(target, manifest, table_payload)
 
 
 def finite(value,lower=None,upper=None):
@@ -153,7 +191,7 @@ class EngineeringDocuments:
         self.work=EngineeringWork(workspace,project_id)
 
     def build(self,document_id,title,metadata,calculations,pages,symbols,basis,sources,assumptions,
-              request_id,expected_revision=0,reason=''):
+              request_id,expected_revision=0,reason='',tables=None):
         import pymupdf as fitz
         identifier(document_id);text(title,300)
         fields={'designation','project','stage','organization'}
@@ -162,7 +200,17 @@ class EngineeringDocuments:
         for value in metadata.values():text(value,160)
         if not isinstance(calculations,list) or len(calculations)>20 or not isinstance(pages,list) or len(pages)>30:
             raise ValueError('At most 20 calculations and 30 vector sheets')
-        if not calculations and not pages:raise ValueError('Choose calculations or drawing sheets')
+        if not isinstance(sources, list) or len(sources) > 20:
+            raise ValueError('Provide up to 20 exact source anchors')
+        if tables is not None and len(encode({'sources': sources, 'tables': tables}).encode('utf-8')) > MAX_BYTES:
+            raise ValueError('Document table content exceeds the payload limit')
+
+        def physical_source(doc_id):
+            return self.workspace.source_record(self.project_id, doc_id)[0]
+
+        tables, table_sources = normalize_tables([] if tables is None else tables, sources, physical_source)
+        if not calculations and not pages and not tables:
+            raise ValueError('Choose calculations, drawing sheets or tables')
         if not isinstance(symbols,list) or len(symbols)>100:raise ValueError('At most 100 symbol definitions')
         definitions={}
         for symbol in symbols:
@@ -181,16 +229,23 @@ class EngineeringDocuments:
         source_links=list({fingerprint(x):x for x in source_links}.values());declared=list(dict.fromkeys(declared))
         definition=dict(metadata=metadata,calculations=calculations,pages=pages,symbols=symbols,layout_revision=LAYOUT)
         if len(encode(definition))>160000:raise ValueError('Drawing definition exceeds 160000 characters')
+        table_payload = encode({'sources': sources, 'tables': tables}) if tables else ''
+        if len(table_payload.encode('utf-8')) > MAX_BYTES:
+            raise ValueError('Document table content exceeds the payload limit')
+        if tables:
+            definition['table_data'] = {
+                'fingerprint': fingerprint(table_payload),
+                'tables': [{'title': t['title'], 'format': t['format'], 'row_count': len(t['rows'])} for t in tables],
+            }
         # Definition-identified artifacts are reused; final persistence checks
         # request/revision conflicts and all original source bytes.
         identity=fingerprint({'title':title,'definition':definition,'basis':basis,'sources':source_links,'assumptions':declared})
         folder=self.path_folder(document_id);folder.mkdir(parents=True,exist_ok=True)
-        target=folder/(identity+'.pdf')
-        if target.exists():
-            manifest=folder/(identity+'.json')
-            if not manifest.is_file() or json.loads(manifest.read_text(encoding='utf-8'))['sha256']!=digest(target):
-                raise ValueError('Generated artifact changed; inspect it before rebuilding')
-            generation=json.loads(manifest.read_text(encoding='utf-8'))
+        bundle = folder / identity if tables else folder
+        target = bundle / ('document.pdf' if tables else identity + '.pdf')
+        manifest = bundle / ('manifest.json' if tables else identity + '.json')
+        if target.exists() or (tables and bundle.exists()):
+            generation = read_generation(target, manifest, table_payload)
         else:
             pdf=fitz.open();font=fitz.Font('cjk');page=None;y=0;generated=[]
 
@@ -347,17 +402,29 @@ class EngineeringDocuments:
                         draw_entity(entity,fitz.Rect(24*MM,ly*MM,38*MM,(ly+7)*MM),origin,factor)
                     write_box([42,ly,width-10,ly+7],key+': '+symbol['label']+'; '+symbol['basis'],7)
                 generated[-1]['used_symbols']=used
+            def start_table_page(format_name, label):
+                start(format_name, label)
+                return page, generated[-1]
+
+            for table in tables:
+                draw_table(fitz, table, font, start_table_page, table_sources)
             pdf.set_metadata({'title':title,'subject':metadata['designation'],'creator':'Увязка; '+LAYOUT})
-            temp=folder/(uuid4().hex+'.pdf')
-            try:
-                pdf.save(temp,garbage=4,deflate=True);pdf.close();temp.replace(target)
-            finally:
-                if not pdf.is_closed:pdf.close()
-                if temp.exists():temp.unlink()
-            generation={'artifact':str(target),'sha256':digest(target),'layout_revision':LAYOUT,'pages':generated,
+            generation={'artifact':str(target),'layout_revision':LAYOUT,'pages':generated,
                         'normative_status':'working_layout_requires_applicable_form_and_symbol_review',
                         'signatures_generated':False}
-            (folder/(identity+'.json')).write_text(encode(generation),encoding='utf-8')
+            if tables:
+                with pdf:
+                    generation = publish_table_bundle(pdf, target, manifest, generation, table_payload)
+            else:
+                temp = folder / (uuid4().hex + '.pdf')
+                try:
+                    with pdf:
+                        pdf.save(temp, garbage=4, deflate=True)
+                    temp.replace(target)
+                finally:
+                    temp.unlink(missing_ok=True)
+                generation['sha256'] = digest(target)
+                manifest.write_text(encode(generation), encoding='utf-8')
         data={'definition':definition,'calculation_refs':calculations,'generation':generation}
         return self.work.save('document',document_id,title,basis,source_links,declared,data,
                               request_id,expected_revision,reason)
@@ -376,6 +443,8 @@ class EngineeringDocuments:
             if not target.is_file() or digest(target)!=artifact['sha256']:raise ValueError('Generated PDF bytes changed')
             if not item['current_sources'] or not item.get('current_calculations',True):
                 raise ValueError('Document inputs changed; rebuild or review the old version explicitly')
+            if not item.get('current_artifact', True):
+                raise ValueError('Generated document data changed')
             with fitz.open(target) as pdf:report=inspect_pdf(pdf,pages,requirements)
             if digest(target)!=artifact['sha256']:raise ValueError('PDF changed during check')
             sources=item['sources'];assumptions=item['assumptions'] or ['Generated working document; applicable criteria supplied by caller']

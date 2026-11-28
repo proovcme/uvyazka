@@ -68,6 +68,10 @@ class EngineeringWork:
             artifact=item['data']['generation']
             try:
                 result['current_artifact']=digest(Path(artifact['artifact']))==artifact['sha256']
+                if artifact.get('table_data'):
+                    table_data = artifact['table_data']
+                    result['current_artifact'] = (result['current_artifact']
+                                                  and digest(Path(table_data['artifact'])) == table_data['sha256'])
             except OSError:
                 result['current_artifact']=False
         elif item['kind']=='document_check' and item['data'].get('document_ref'):

@@ -72,6 +72,8 @@ def make_handler(workspace: Workspace):
                 if desktop_get(self,workspace,uploads.token,request.path):return
                 from .norms_http import serve_get as norms_get
                 if norms_get(self,workspace,uploads.token,request.path,q):return
+                from .equipment_http import serve_get as equipment_get
+                if equipment_get(self, uploads.token, request.path):return
                 from .construction.clash_http import serve_get as clash_get
                 if clash_get(self,workspace,uploads.token,request.path,q):return
                 from .semantic_http import serve_get as semantic_get
@@ -84,6 +86,8 @@ def make_handler(workspace: Workspace):
                 if measurement_get(self, workspace, uploads.token, request.path, q):return
                 from .structure_http import serve_get as structure_get
                 if structure_get(self, workspace, uploads.token, request.path, q):return
+                from .file_register_http import serve_get as file_register_get
+                if file_register_get(self, workspace, uploads.token, request.path, q):return
                 from .construction.rvt_catalog_http import serve_get as catalog_get
                 if catalog_get(self, workspace, uploads.token, request.path, q):return
                 from .construction.viewer_workspace_http import serve_get as viewer_get
@@ -99,8 +103,11 @@ def make_handler(workspace: Workspace):
                                "/measurement-coordinates.js": ("measurement-coordinates.js", "text/javascript"),
                                "/measurements.css": ("measurements.css", "text/css")})
                 static.update({"/structure.js": ("structure.js", "text/javascript"), "/structure.css": ("structure.css", "text/css")})
+                static.update({'/file-register.js': ('file-register.js','text/javascript'), '/file-register.css': ('file-register.css','text/css')})
                 static.update({"/search.js": ("search.js", "text/javascript"), "/search.css": ("search.css", "text/css")})
                 static['/norms.js'] = ('norms.js', 'text/javascript')
+                static.update({'/equipment.js': ('equipment.js', 'text/javascript'),
+                               '/equipment.css': ('equipment.css', 'text/css')})
                 static.update({'/model-data.js': ('model-data.js', 'text/javascript'), '/model-data.css': ('model-data.css', 'text/css')})
                 static['/specification-editor.css'] = ('specification-editor.css', 'text/css')
                 if request.path in static:
@@ -176,14 +183,16 @@ def make_handler(workspace: Workspace):
             viewer_workspace = request.path == '/api/viewer/workspace'
             catalogue = request.path == '/api/rvt/catalog'
             structure = request.path.startswith('/api/structure/')
+            file_register = request.path in {'/api/file-register/scan','/api/file-register/building-folder','/api/file-register/participants'}
             specifications = request.path.startswith('/api/specifications/')
             semantic = request.path=='/api/semantic/build'
             model_data = request.path in {'/api/models/read','/api/models/table'}
             rvt_scene = request.path == RVT_SCENE_PATH
             norms = request.path.startswith('/norms/api/')
+            equipment = request.path.startswith('/api/equipment/')
             review3d = request.path.startswith('/api/review3d/')
             desktop = request.path=='/api/desktop/backup' and getattr(self.server,'desktop_embed',False)
-            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms:
+            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms and not file_register and not equipment:
                 return self.send({"error": "Use explicit MCP tools for observations"}, status=405)
             origin=self.headers.get('Origin')
             from .desktop_http import ORIGINS
@@ -195,6 +204,9 @@ def make_handler(workspace: Workspace):
                 if norms:
                     from .norms_http import serve_post as norms_post
                     return norms_post(self,workspace,request.path)
+                if equipment:
+                    from .equipment_http import serve_post as equipment_post
+                    return equipment_post(self, request.path)
                 if model_data:
                     from .model_data_http import serve_post as model_data_post
                     query={k:v[0] for k,v in parse_qs(request.query).items()}
@@ -227,6 +239,10 @@ def make_handler(workspace: Workspace):
                     from .structure_http import serve_post as structure_post
                     query={k:v[0] for k,v in parse_qs(request.query).items()}
                     return structure_post(self,workspace,request.path,query)
+                if file_register:
+                    from .file_register_http import serve_post as register_post
+                    query={k:v[0] for k,v in parse_qs(request.query).items()}
+                    return register_post(self, workspace, request.path, query)
                 if specifications:
                     from .specification_editor_http import serve_post as specification_post
                     query = {k: v[0] for k, v in parse_qs(request.query).items()}

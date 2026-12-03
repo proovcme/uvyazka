@@ -13,6 +13,22 @@ from .readers import READER_REVISION, SUPPORTED, read_blocks, revision_for
 IGNORE = {".git", ".venv", "venv", "envs", "node_modules", "__pycache__", "cache", "backups", "artifacts"}
 
 
+def source_files(root):
+    root = root.resolve(strict=True)
+
+    def fail(exc):
+        raise exc
+
+    for directory, dirs, leaves in os.walk(root, followlinks=False, onerror=fail):
+        dirs[:] = [name for name in dirs if name not in IGNORE and not name.startswith(".") and not Path(directory, name).is_symlink() and not getattr(Path(directory, name), "is_junction", lambda: False)()]
+        for name in sorted(leaves):
+            path = Path(directory, name)
+            if name.startswith((".", "~$")) or path.is_symlink() or not path.is_file():
+                continue
+            if path.resolve().is_relative_to(root):
+                yield path
+
+
 def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_failed: bool = True, progress=None, doc_ids: list[str] | None = None) -> dict:
     if not 1 <= limit <= 10000:
         raise ValueError("limit must be 1–10000")
@@ -25,18 +41,7 @@ def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_faile
     root = Path(workspace.project(project_id)["source_root"])
     if not root.is_dir():
         raise ValueError("Source root unavailable; previous inventory preserved")
-    candidates = []
-    def fail(exc):
-        raise exc
-    for directory, dirs, leaves in os.walk(root, followlinks=False, onerror=fail):
-        dirs[:] = [name for name in dirs if name not in IGNORE and not name.startswith(".") and not Path(directory, name).is_symlink() and not getattr(Path(directory, name), "is_junction", lambda: False)()]
-        for name in sorted(leaves):
-            path = Path(directory, name)
-            if name.startswith((".", "~$")) or path.is_symlink() or not path.is_file():
-                continue
-            if not path.resolve().is_relative_to(root.resolve()):
-                continue
-            candidates.append(path)
+    candidates = list(source_files(root))
     pending = []
     with connection(workspace.db_path(project_id)) as db:
         db.execute("begin immediate")

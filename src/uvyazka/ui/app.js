@@ -27,7 +27,8 @@ function locatorName(l) {
 }
 let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'overview', offset = 0, timer, generation = 0, resultGeneration = 0;
 let analyticsProject='', projectsLight=false;
-const routes = {overview:'Обзор проекта',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',documents:'Документы',search:'Поиск в проекте',norms:'Поиск норм',intake:'Приём проектов',portfolio:'Все проекты'};
+const routes = {overview:'Обзор проекта',registry:'Реестр и карта',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',documents:'Документы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
+const needsAnalytics = () => !['#specifications','#registry','#norms','#equipment'].includes(location.hash);
 function url(path) { const u = new URL(path, location.origin); u.searchParams.set('project_id', current); return u.pathname + u.search; }
 async function api(path) { const r = await fetch(path === '/api/projects' ? path : url(path)); const d = await r.json(); if (!r.ok) throw Error(d.error); return d; }
 function badge(s) { return `<span class="badge ${esc(s)}">${esc(statusNames[s] || s)}</span>`; }
@@ -48,7 +49,7 @@ function filterBar(placeholder) { return `<div class="toolbar"><label class="sea
 async function loadProject(id) {
   const previousProject=current; const revision = ++generation; clearTimeout(timer); current = id; $('#detail').close();
   const u = new URL(location.href); u.searchParams.set('project', id); if(previousProject&&previousProject!==id){u.searchParams.delete('structure_table');u.searchParams.delete('structure_analysis');u.searchParams.delete('structure_task');} history.replaceState(null, '', u);
-  if(location.hash==='#specifications'){
+  if(!needsAnalytics()){
     const entry=projects.find(p=>p.id===id);
     $('#project-select').value=id;
     $('#project-name').textContent=entry?.name||id;
@@ -66,7 +67,7 @@ async function loadProject(id) {
 }
 async function route() {
   view = location.hash.slice(1) || 'overview'; if (!routes[view]) view = 'overview'; offset = 0;
-  if (!current && !['portfolio','norms'].includes(view)) view = 'intake';
+  if (!current && !['portfolio','norms','equipment'].includes(view)) view = 'intake';
   $('#page-title').textContent = routes[view];
   $('.heading p').textContent = view === 'intake' ? 'Папка или ZIP — единая память для человека и модели.' : 'Показатели и их основания в исходных документах.';
   $('.heading p').hidden = view === 'specifications';
@@ -75,7 +76,12 @@ async function route() {
   $('#navigation').innerHTML = Object.entries(routes).map(([key,title]) => `<a href="#${key}" class="nav-item ${key === view ? 'active' : ''}">${esc(title)}</a>`).join('');
   $('#section-select').innerHTML = Object.entries(routes).map(([key,title]) => `<option value="${key}" ${key === view ? 'selected' : ''}>${esc(title)}</option>`).join('');
   if(view==='intake'){await window.UvyazkaIntake.mount($('#view'),{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects();history.replaceState(null,'','#overview');await loadProject(id);}});return;}
-  $('.coverage-note').style.display=['norms','models','specifications'].includes(view)?'none':'';
+  $('.coverage-note').style.display=['norms','equipment','models','specifications','registry'].includes(view)?'none':'';
+  if(view==='registry'){
+    $('.heading p').textContent='Файлы по разделам, ревизии и сверка по ведомостям.';
+    await window.UvyazkaFileRegister.mount($('#view'),current);
+    return;
+  }
   if(view==='specifications'){
     const project=current;
     const {mount}=await import('/simulation/assets/specification-editor.js');
@@ -84,6 +90,7 @@ async function route() {
   }
   if(view==='models'){$('.heading p').textContent='Поиск по свойствам и таблицы из исходных файлов без открытия 3D.';window.UvyazkaModelData.mount($('#view'),current);return;}
   if(view==='norms'){$('.heading p').textContent='Нормативные документы, редакции и актуальность. Поиск без ИИ.';await window.UvyazkaNorms.mount($('#view'),current);return;}
+  if(view==='equipment'){$('.heading p').textContent='Поиск позиций и карточек в каталогах производителей.';await window.UvyazkaEquipment.mount($('#view'));return;}
   if(view==='search'){await window.UvyazkaSearch.mount($('#view'),current);return;}
   if(view==='structure'){await window.UvyazkaStructure.mount($('#view'),current);return;}
   if(view==='rvt'){await window.UvyazkaRvt.mount(current,$('#view'));return;}
@@ -171,7 +178,7 @@ function showError(e) { UvyazkaLanguage.showError($('#view'), e); }
 $('#project-select').addEventListener('change', e => loadProject(e.target.value).catch(showError));
 $('#section-select').addEventListener('change', e => location.hash = e.target.value);
 $('#close-detail').addEventListener('click', () => $('#detail').close());
-window.addEventListener('hashchange', () => (current&&analyticsProject!==current&&location.hash!=='#specifications'?loadProject(current):route()).catch(showError));
+window.addEventListener('hashchange', () => (current&&analyticsProject!==current&&needsAnalytics()?loadProject(current):route()).catch(showError));
 async function refreshProjects(light=false) {
   const data=await api(light?'/api/projects?light=1':'/api/projects'); projects=data.projects; projectsLight=light;
   $('#project-select').innerHTML=projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
@@ -180,7 +187,7 @@ async function refreshProjects(light=false) {
   return data;
 }
 (async () => { try {
-  const data=await refreshProjects(location.hash==='#specifications');
+  const data=await refreshProjects(!needsAnalytics());
   if(!projects.length){$('#coverage').textContent='Добавьте проект через папку или ZIP. Он будет доступен вам и модели через MCP.';await route();return;}
   const requested=new URL(location.href).searchParams.get('project');
   await loadProject(projects.some(p=>p.id===requested)?requested:data.default_project);

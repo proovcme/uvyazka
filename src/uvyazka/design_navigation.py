@@ -28,7 +28,7 @@ ROLES = {
 }
 SUFFIX_ROLES = {"ВОР": "quantity_schedule", "СО": "specification", "ЛСР": "estimate",
                 "СП": "project_composition", "СТ": "contents_register"}
-TITLE_BLOCK_PROFILE = "spds-corner-v2"
+TITLE_BLOCK_PROFILE = "spds-corner-v3"
 TOKEN = re.compile(r"(?<!\w)([А-ЯЁA-Z]{2,6})(\d{0,3})(?!\w)")
 DESIGNATION = re.compile(r"(?=.*\d)[А-ЯЁA-Z0-9]+(?:[./_-][А-ЯЁA-Z0-9]+)*[-–—][А-ЯЁA-Z]{2,}[0-9]*(?:[.\-/][А-ЯЁA-Z0-9]+)*")
 ROLE_PATTERNS = {key: re.compile(r"^" + pattern, re.IGNORECASE) for key, pattern in ROLES.items()}
@@ -131,10 +131,23 @@ def title_block_hints(page):
     right, bottom = page.rect.x1, page.rect.y1
     corner = pymupdf.Rect(max(0, right - 230 * pt), max(0, bottom - 85 * pt), right, bottom)
     words = []
-    for x0, y0, x1, y1, raw, *_ in page.get_text("words", clip=corner * page.derotation_matrix):
+    previous_line = None
+    for x0, y0, x1, y1, raw, block, line, _ in page.get_text("words", clip=corner * page.derotation_matrix):
         box = pymupdf.Rect(x0, y0, x1, y1)
         displayed = box * page.rotation_matrix
+        if words and previous_line == (block, line):
+            previous, other, _, _ = words[-1]
+            gap = displayed.x0 - (other * page.rotation_matrix).x1
+            if abs(gap) <= .6:
+                joined = repair_pd_rd_text(previous + raw)
+                split_code = DESIGNATION.fullmatch(normalize_cipher(joined)) and not DESIGNATION.fullmatch(normalize_cipher(previous))
+                split_sheet = re.fullmatch(r"\d{1,4}[.\-]\d{1,3}", joined)
+                if split_code or split_sheet:
+                    words.pop()
+                    raw, box = joined, other | box
+                    displayed = box * page.rotation_matrix
         words.append((raw, box, (displayed.x0 + displayed.x1) / 2, (displayed.y0 + displayed.y1) / 2))
+        previous_line = block, line
 
     def label_text(word):
         return repair_pd_rd_text(word[0]).strip(".:").casefold()
@@ -221,8 +234,9 @@ def title_block_hints(page):
         if len(labels) != 1:
             continue
         _, _, x, y = labels[0]
+        height = 13 if field == "sheet_number" else 10
         values = [(word, repair_pd_rd_text(word[0]).upper()) for word in words
-                  if abs(word[2] - x) <= width * pt and 2 * pt <= word[3] - y <= 10 * pt]
+                  if abs(word[2] - x) <= width * pt and 2 * pt <= word[3] - y <= height * pt]
         matching = [(word, value) for word, value in values if re.fullmatch(value_pattern, value)]
         if len(matching) == 1:
             hints.append(emit(field, *matching[0]))

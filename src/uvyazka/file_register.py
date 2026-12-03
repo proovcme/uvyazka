@@ -255,8 +255,9 @@ class FileRegister:
             results.append(dict(doc_id=doc_id, status=saved['status']))
         return dict(project_id=self.project_id, processed=results, remaining=max(0, len(pending)-limit))
 
-    def rows(self, section='', kind='overview', query='', file_type='', offset=0, limit=40, building='', stage=''):
-        if kind not in {'overview','files','checks','links'} or len(query)>250 or len(section)>300 or max(len(building),len(stage))>100:
+    def rows(self, section='', kind='overview', query='', file_type='', offset=0, limit=40, building='', stage='', sort=''):
+        if (kind not in {'overview','files','checks','links'} or len(query)>250 or len(section)>300
+                or max(len(building),len(stage))>100 or sort not in {'','documents'}):
             raise ValueError('Некорректный фильтр реестра')
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 80:
             raise ValueError('Допустимо от 1 до 80 строк')
@@ -318,6 +319,8 @@ class FileRegister:
             entries = [d for d in scoped if term in d['relative_path'].casefold() and
                        (not file_type or d['type']==file_type or
                         (file_type.startswith('role:') and file_type[5:] in document_roles(d)))]
+            if sort=='documents':
+                entries.sort(key=lambda doc: doc['type']=='support')
             items = [self.file_row(d) for d in entries[offset:offset+limit]]
         else:
             entries = [c for c in compare_registers(docs,section,building,stage) if (kind=='links' or c['relation']=='sheets')
@@ -340,6 +343,10 @@ class FileRegister:
                     path, available = None, False
         return {**evidence(row), 'original_path': path, 'available': available, 'type': row['type'], 'extension': row['extension'],
                 'size_bytes': row['size_bytes'], 'roles': document_roles(row),
+                'text_source': {'doc_id': row['doc_id'], 'sha256': row['sha256'],
+                                'parser_revision': row['parser_revision'], 'page_number': 1}
+                if row.get('index_status')=='text_indexed' else None,
+                'index_status': row.get('index_status'),
                 'pdf_state': row['pdf_state'], 'pdf_reason': saved.get('reason'),
                 'revisions': file_revisions(row,saved)[:24], 'stamped_sheets': sum(bool(p['sheet']) for p in saved.get('pages',[])),
                 'unread_pages': saved.get('unread_pages'), 'unparsed_register_pages': len(saved.get('register_errors',[]))}

@@ -24,25 +24,45 @@
     let process = params.get('register_process') || '';
     let offset = 0, filter = '', query = '', generation = 0, scanning = false;
     const count = 40;
+    let displayedItems = [], selectedIndex = null;
     let participantItems = [];
-    root.innerHTML = `<form class="register-toolbar" role="search">
-      <label>Этап<select data-stage aria-label="Этап реестра"></select></label>
-      <label>Здание<select data-building aria-label="Здание реестра"></select></label>
-      <label>Раздел<select data-section aria-label="Раздел реестра"></select></label>
-      <label class="register-search">Поиск<input data-query type="search" maxlength="250" placeholder="Имя, шифр или номер листа"></label>
-      <button class="source-button" type="submit">Найти</button>
-      <button class="rvt-primary" type="button" data-scan>Сверить PDF</button>
-    </form><p class="register-progress" data-progress aria-live="polite"></p>
-    <div data-summary></div><div class="register-tabs" role="group" aria-label="Представления реестра"></div>
-    <div data-result></div>`;
+    root.innerHTML = `<div class="register-workspace">
+      <details class="register-scope-pane" data-scope-pane open><summary>Состав проекта</summary>
+        <nav class="register-tree" data-tree aria-label="Состав проекта"></nav>
+      </details>
+      <section class="register-work-pane" aria-label="Документы проекта">
+        <header class="register-work-header">
+          <div class="register-breadcrumb" data-breadcrumb>Весь проект</div>
+          <div class="register-actions">
+            <button type="button" data-statistics>Статистика</button>
+            <button type="button" data-scan>Сверить PDF</button>
+          </div>
+        </header>
+        <div class="register-tabs" role="group" aria-label="Представления документов"></div>
+        <form class="register-toolbar" data-search role="search">
+          <label class="register-search"><span class="sr-only">Поиск</span><input data-query type="search" maxlength="250" placeholder="Имя, шифр или номер листа"></label>
+          <button type="submit">Найти</button><div data-toolbar-filter></div>
+        </form>
+        <div class="register-signals" data-signals></div>
+        <p class="register-progress" data-progress aria-live="polite"></p>
+        <div data-result></div>
+      </section>
+      <aside class="register-inspector" data-inspector aria-label="Детали строки" hidden></aside>
+    </div>
+    <dialog class="register-statistics" data-statistics-dialog aria-label="Статистика по документам">
+      <header><h2>Статистика по документам</h2><button type="button" data-close-statistics aria-label="Закрыть статистику">Закрыть</button></header>
+      <div data-summary></div>
+    </dialog>`;
     const find = name => root.querySelector(`[data-${name}]`);
     const queryBox = find('query');
     const report = find('result');
-    const stageMenu = find('stage');
-    const buildingMenu = find('building');
-    const sectionMenu = find('section');
+    const tree = find('tree');
+    const inspector = find('inspector');
+    const workspace = root.querySelector('.register-workspace');
+    const statisticsDialog = find('statistics-dialog');
     const progress = find('progress');
     const scanButton = find('scan');
+    if (matchMedia('(max-width: 760px)').matches) find('scope-pane').open = false;
 
     async function request(route, args = {}, options) {
       const search = new URLSearchParams({project_id: project, ...args});
@@ -70,6 +90,93 @@
       return `<div class="register-source" title="${esc(source.path)}">${pdfLink(source,label)}${source.designation ? `<small>${esc(source.designation)}</small>` : ''}</div>`;
     }
 
+    function currentScope(data) {
+      return [
+        stage!==commonStage || data.stages.length>1 ? stage : '',
+        building!==commonBuilding || data.buildings.length>1 ? building : '',
+        section
+      ].filter(Boolean);
+    }
+
+    function scopeButton(phase, group, mark, title, total, active=phase===stage&&group===building&&mark===section) {
+      return `<button type="button" class="register-tree-node" data-map-stage="${esc(phase)}" data-map-building="${esc(group)}" data-map-section="${esc(mark)}" aria-pressed="${active}">
+        <span>${esc(title)}</span><small>${total}</small></button>`;
+    }
+
+    function treeMarkup(data) {
+      const opened = new Set([...tree.querySelectorAll('details[open]')].map(node=>node.dataset.treeGroup));
+      const showPhases = data.stages.some(item=>item.name!==commonStage);
+      const activePhase = stage || (section && data.stages.length===1 ? data.stages[0].name : '');
+      const activeGroup = building || (section && data.buildings.length===1 ? data.buildings[0].name : '');
+      function groupMarkup(group, phase, showBuildings, index) {
+        const branches = Object.entries(group.sections)
+          .sort(([a],[b])=>(a==='Без раздела')-(b==='Без раздела') || a.localeCompare(b,'ru',{numeric:true}))
+          .map(([mark,total])=>scopeButton(phase,group.name,mark,mark,total,phase===activePhase&&group.name===activeGroup&&mark===section)).join('');
+        if (!showBuildings) return `<div class="register-tree-sections">${branches}</div>`;
+        const id = `building-${index}`;
+        return `<details data-tree-group="${id}" ${opened.has(id) || activePhase===phase&&activeGroup===group.name ? 'open' : ''}>
+          <summary>${esc(group.name)} <small>${group.files}</small></summary>
+          <div class="register-tree-children">${scopeButton(phase,group.name,'','Все разделы',group.files)}${branches}</div></details>`;
+      }
+      return scopeButton('','','','Весь проект',data.stages.reduce((total,item)=>total+item.files,0))
+        + data.stages.map((phase,i)=>{
+          const showBuildings = phase.buildings.some(item=>item.name!==commonBuilding);
+          const groups = phase.buildings.map((item,j)=>groupMarkup(item,phase.name,showBuildings,`${i}-${j}`)).join('');
+          if (!showPhases) return groups;
+          const id = `stage-${i}`;
+          return `<details data-tree-group="${id}" ${opened.has(id) || activePhase===phase.name ? 'open' : ''}>
+            <summary>${esc(phase.name)} <small>${phase.files}</small></summary>
+            <div class="register-tree-children">${scopeButton(phase.name,'','','Весь этап',phase.files)}${groups}</div></details>`;
+        }).join('');
+    }
+
+    function rowSelect(index, label) {
+      return `<button class="register-row-select" type="button" data-row="${index}" aria-pressed="false">${esc(label)}</button>`;
+    }
+
+    function closeInspector(restoreFocus=false) {
+      if (selectedIndex===null) return;
+      const button = root.querySelector(`button[data-row="${selectedIndex}"]`);
+      button?.setAttribute('aria-pressed','false');
+      inspector.hidden = true;
+      workspace.removeAttribute('data-details-open');
+      selectedIndex = null;
+      if (restoreFocus) button?.focus();
+    }
+
+    function showInspector(index, focus) {
+      if (report.getAttribute('aria-busy')==='true') return;
+      const row = displayedItems[index];
+      if (!row) return;
+      closeInspector();
+      selectedIndex = index;
+      root.querySelector(`button[data-row="${index}"]`)?.setAttribute('aria-pressed','true');
+      const file = tab==='files';
+      const heading = file ? shortName(row.path) : [row.key || row.literal,row.title].filter(Boolean).join(' · ');
+      const revisionList = file ? row.revisions.map(rev=>`<li>${rev.page ? pdfLink({...row,page:rev.page},`${revisions[rev.field]} ${rev.value}`) : esc(`${revisions[rev.field]} ${rev.value}`)}
+        <small>${rev.page ? `Штамп PDF · стр. ${rev.page}` : 'Имя файла'}</small></li>`).join('') : '';
+      const metadata = file ? [types[row.type],row.size_bytes===null?'':size(row.size_bytes),row.stage,row.building,row.section].filter(Boolean).join(' · ') : '';
+      inspector.innerHTML = `<header><span>${file ? 'Файл' : tab==='map' ? 'Связь' : 'Строка ведомости'}</span><button type="button" data-close-inspector aria-label="Закрыть детали">×</button></header>
+        <h2 tabindex="-1">${esc(heading)}</h2>
+        ${file ? `<p class="register-caption">${esc(metadata)}</p>
+          ${row.available && row.type==='pdf' && row.sha256 ? `<div class="register-open-original">${pdfLink(row,'Открыть оригинал PDF')}</div>` : ''}
+          ${row.text_source ? `<button type="button" data-source="${esc(JSON.stringify(row.text_source))}">Читать извлечённый текст</button>` : ''}
+          ${row.available ? `<label class="register-original-field">Путь к оригиналу<input data-original-path readonly value="${esc(row.original_path)}"></label><button type="button" data-copy-path>Скопировать путь</button><p class="register-caption" data-copy-status role="status"></p>` : '<p>Оригинал недоступен</p>'}
+          ${row.pdf_state ? `<p>${esc(pdfStates[row.pdf_state])}${row.stamped_sheets ? ` · ${row.stamped_sheets} листов со штампом` : ''}</p>` : ''}
+          ${row.index_status==='parse_failed' ? '<p class="register-caption">Не удалось извлечь текст документа.</p>' : ''}
+          ${row.pdf_reason ? `<p class="register-caption">${esc(row.pdf_reason)}</p>` : ''}
+          ${row.roles.length ? `<p class="register-caption">${esc(row.roles.map(role=>roles[role]).join(' · '))}</p>` : ''}
+          ${revisionList ? `<h3>Ревизии и отметки</h3><ul class="register-revision-list">${revisionList}</ul>` : ''}`
+          : `<p><span class="register-status ${esc(row.status)}">${esc(statuses[row.status])}</span></p>
+          <h3>Исходная ведомость</h3>${sourceCard(row.source,true)}
+          ${row.key && row.key!==row.literal ? `<p>В ведомости ${esc(row.literal)}</p>` : ''}${row.note ? `<p>${esc(row.note)}</p>` : ''}
+          ${row.targets.length ? `<h3>Найденные источники</h3>${row.targets.map(target=>sourceCard(target)).join('')}` : '<p class="register-caption">В прочитанном реестре нет связанных оригиналов.</p>'}
+          ${row.target_count>row.targets.length ? `<p class="register-caption">Ещё ${row.target_count-row.targets.length} в реестре</p>` : ''}`}`;
+      inspector.hidden = false;
+      workspace.setAttribute('data-details-open','');
+      if (focus || matchMedia('(max-width: 1000px)').matches) inspector.querySelector('h2').focus();
+    }
+
     function summaryMarkup(data) {
       const scope = [stage,building,section].filter(Boolean).join(' · ') || 'Весь проект';
       const pdf = Object.values(data.pdf).reduce((a,b)=>a+b,0);
@@ -83,7 +190,7 @@
         <div class="register-totals"><div><small>${esc(scope)}</small><strong>${data.files}</strong><span>файлов в реестре</span></div>
         <div><small>Покрытие чтения</small><strong>${data.pdf.read || 0} / ${pdf}</strong><span>PDF прочитано</span></div>
         <div><small>По прочитанным ведомостям</small><strong>${compared ? missing : '—'}</strong><span>${compared ? 'номеров без совпадения' : 'строки пока не сверены'}</span></div></div>
-        <div class="register-types">${Object.entries(data.types).map(([key,n])=>`<button type="button" class="register-type" data-type="${esc(key)}" aria-pressed="${tab==='files'&&filter===key}"><span>${esc(types[key])}</span><meter min="0" max="${Math.max(data.files,1)}" value="${n}" aria-label="${esc(types[key])}"></meter><strong>${n}</strong></button>`).join('')}</div>
+        <div class="register-types">${Object.entries(data.types).map(([key,n])=>`<button type="button" class="register-type" data-type="${esc(key)}" aria-pressed="${tab==='files'&&filter===key}"><span>${esc(types[key])}</span><strong>${n}</strong></button>`).join('')}</div>
         ${formats ? `<details><summary>По форматам</summary><ul class="register-formats">${formats}</ul></details>` : ''}
         ${byRole ? `<details ${filter.startsWith('role:')?'open':''}><summary>Назначение документов</summary><ul class="register-formats">${byRole}</ul><p class="register-caption">По обозначениям, именам, типам смет и прочитанным ведомостям. Один файл может учитываться в нескольких группах.</p></details>` : ''}
         ${possible || conflicts || data.unread_pdf_pages || data.unparsed_register_pages || data.pdf.failed || data.pdf.stale || data.unregistered || !data.folder_available ? `<p class="register-caption">${[
@@ -99,18 +206,19 @@
     }
 
     function fileTable(items) {
-      return `<div class="table-wrap"><table class="register-table"><thead><tr><th>Файл</th><th>Раздел</th><th>Тип</th><th>Ревизии и отметки</th><th>Оригинал</th></tr></thead><tbody>${items.map(row=>`<tr>
-        <td><strong>${esc(shortName(row.path))}</strong><span class="register-path">${esc(row.path)}</span>${row.pdf_state ? `<small>${esc(pdfStates[row.pdf_state])}${row.stamped_sheets ? ` · ${row.stamped_sheets} листов со штампом` : ''}</small>` : ''}${row.pdf_reason ? `<small>${esc(row.pdf_reason)}</small>` : ''}</td>
-        <td>${esc(row.section)}${row.stage || row.building ? `<small>${esc([row.stage,row.building].filter(Boolean).join(' · '))}</small>` : ''}</td><td>${esc(types[row.type])}<small>${row.size_bytes===null ? '—' : size(row.size_bytes)}</small>${row.roles.map(role=>`<small>${esc(roles[role])}</small>`).join('')}</td>
-        <td>${row.revisions.length ? row.revisions.map(rev=>`<div>${rev.page ? pdfLink({...row,page:rev.page},`${revisions[rev.field]} ${rev.value}`) : esc(`${revisions[rev.field]} ${rev.value}`)}<small>${rev.page ? `Штамп PDF · стр. ${rev.page}` : 'Имя файла'}</small></div>`).join('') : '—'}</td>
-        <td>${row.available ? `${row.type==='pdf'&&row.sha256 ? pdfLink(row,'Открыть PDF') : ''}<details><summary>Путь</summary><input class="register-original" aria-label="Путь к оригиналу" readonly value="${esc(row.original_path)}"></details>` : 'Недоступен'}</td></tr>`).join('')}</tbody></table></div>`;
+      return `<div class="table-wrap"><table class="register-table"><thead><tr><th>Файл</th><th>Тип</th><th>Ревизии и отметки</th></tr></thead><tbody>${items.map((row,index)=>{
+        const primary = row.revisions.find(rev=>rev.field==='document_version' || rev.field==='change_number') || row.revisions[0];
+        return `<tr data-row-index="${index}"><td>${rowSelect(index,shortName(row.path))}${!section ? `<small>${esc([row.stage,row.building,row.section].filter(Boolean).join(' · '))}</small>` : ''}</td>
+          <td>${esc(types[row.type])}${!row.available ? '<small>Недоступен</small>' : row.pdf_state ? `<small>${esc(pdfStates[row.pdf_state])}</small>` : ''}</td>
+          <td>${primary ? `${esc(revisions[primary.field])} ${esc(primary.value)}${row.revisions.length>1 ? `<small>Ещё ${row.revisions.length-1}</small>` : ''}` : '—'}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
     }
 
     function relationTable(items) {
-      return `<div class="table-wrap"><table class="register-table register-links"><thead><tr><th>Ведомость</th><th>${tab==='map' ? 'Связь' : 'Лист по ведомости'}</th><th>Совпадение в реестре</th></tr></thead><tbody>${items.map(row=>`<tr>
-        <td>${sourceCard(row.source,true)}</td>
-        <td>${tab==='map' ? `<small>${esc(relations[row.relation])}</small>` : ''}<strong>${esc(row.key || row.literal)}</strong> ${esc(row.title)}${row.key && row.key!==row.literal ? `<small>В ведомости ${esc(row.literal)}</small>` : ''}${row.note ? `<small>${esc(row.note)}</small>` : ''}</td>
-        <td><span class="register-status ${esc(row.status)}">${esc(statuses[row.status])}</span>${row.targets.map(target=>sourceCard(target)).join('')}${row.target_count>row.targets.length ? `<small>Ещё ${row.target_count-row.targets.length} в реестре</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+      return `<div class="table-wrap"><table class="register-table register-links"><thead><tr><th>${tab==='map' ? 'Связь' : 'Лист по ведомости'}</th><th>Результат сверки</th></tr></thead><tbody>${items.map((row,index)=>`<tr data-row-index="${index}">
+        <td>${rowSelect(index,[row.key || row.literal,row.title].filter(Boolean).join(' · '))}
+          <small>${tab==='map' ? `${esc(relations[row.relation])} · ` : ''}${esc(shortName(row.source.path))}${row.source.page ? ` · стр. ${row.source.page}` : ''}</small></td>
+        <td><span class="register-status ${esc(row.status)}">${esc(statuses[row.status])}</span></td></tr>`).join('')}</tbody></table></div>`;
     }
 
     function sectionMap(data) {
@@ -119,24 +227,11 @@
       function node(phase, name, mark) {
         return `<button type="button" data-map-stage="${esc(phase || commonStage)}" data-map-building="${esc(name || commonBuilding)}" data-map-section="${esc(mark)}">${esc([phase,name,mark].filter(Boolean).join(' · '))}</button>`;
       }
-      const phases = data.stages.filter(phase=>(!stage || phase.name===stage) && (!building || phase.buildings.some(group=>group.name===building)));
-      const showPhase = data.stages.some(phase=>phase.name!==commonStage);
-      function buildingMap(group, phase) {
-        return `<div>
-          <button type="button" data-map-stage="${esc(phase)}" data-map-building="${esc(group.name)}" data-map-section="" aria-pressed="${stage===phase&&building===group.name&&!section}"><strong>${esc(group.name)}</strong> · ${group.files} файлов</button>
-          <div class="register-branches">${Object.entries(group.sections).sort(([a],[b])=>a.localeCompare(b,'ru')).map(([mark,total])=>{
-            const s = (stage===phase&&building===group.name || phases.length===1&&phases[0].buildings.length===1) && data.sections.find(item=>item.name===mark);
-            return `<button type="button" data-map-stage="${esc(phase)}" data-map-building="${esc(group.name)}" data-map-section="${esc(mark)}" aria-pressed="${stage===phase&&building===group.name&&section===mark}">
-              <strong>${esc(mark)}</strong><small>${total} файлов${s?.missing ? ` · ${s.missing} без совпадения` : ''}</small></button>`;
-          }).join('')}</div></div>`;
-      }
-      return `<div class="register-map" aria-label="Этапы, здания и разделы проекта">
-        <button type="button" data-map-section="" data-map-building="" data-map-stage="" aria-pressed="${!section&&!building&&!stage}">Весь проект</button>
-        <div class="register-building-groups">${phases.map(phase=>`<div class="register-stage-group">
-          ${showPhase ? `<button type="button" data-map-stage="${esc(phase.name)}" data-map-building="" data-map-section="" aria-pressed="${stage===phase.name&&!building&&!section}"><strong>${esc(phase.name)}</strong> · ${phase.files} файлов</button>` : ''}
-          <div class="register-building-groups">${phase.buildings.filter(group=>!building || group.name===building).map(group=>buildingMap(group,phase.name)).join('')}</div></div>`).join('')}</div></div>
-        ${links ? `<details class="register-section-links" ${section?'open':''}><summary>Связи между разделами по шифру</summary><ul>${links}</ul></details>` : ''}
-        <details class="register-building-settings" data-building-settings>
+      return links ? `<details class="register-section-links"><summary>Между разделами · ${data.section_links.length}</summary><ul>${links}</ul></details>` : '';
+    }
+
+    function buildingSettings(data) {
+      return `<details class="register-building-settings" data-building-settings>
           <summary>Привязка папок к этапам и зданиям</summary>
           <form data-building-form>
             <label>Папка в проекте<input name="folder" list="register-folders" required maxlength="500"><datalist id="register-folders">
@@ -192,11 +287,13 @@
     async function render() {
       const job = ++generation;
       const kind = tab==='map' ? 'links' : tab;
+      closeInspector();
+      report.setAttribute('aria-busy','true');
       try {
         const scope = {section,building,stage};
         const [overview,data,processes] = await Promise.all([
           request('view',scope),
-          tab==='participants' ? request('participants',{...scope,process}) : request('view',{...scope,kind,offset,limit:count,q:query,type:filter}),
+          tab==='participants' ? request('participants',{...scope,process}) : request('view',{...scope,kind,offset,limit:count,q:query,type:filter,sort:tab==='files'?'documents':''}),
           tab==='map' ? request('participants',scope) : null
         ]);
         if (job!==generation || !root.isConnected) return;
@@ -208,16 +305,33 @@
         if (building) selection.searchParams.set('register_building',building); else selection.searchParams.delete('register_building');
         if (section) selection.searchParams.set('register_section',section); else selection.searchParams.delete('register_section');
         history.replaceState(null,'',selection);
-        stageMenu.innerHTML = '<option value="">Все этапы</option>' + overview.stages.map(item=>`<option value="${esc(item.name)}">${esc(item.name)} · ${item.files}</option>`).join('');
-        stageMenu.value=stage;
-        buildingMenu.innerHTML = '<option value="">Все здания</option>' + overview.buildings.map(item=>`<option value="${esc(item.name)}">${esc(item.name)} · ${item.files}</option>`).join('');
-        buildingMenu.value=building;
-        sectionMenu.innerHTML = '<option value="">Все разделы</option>' + overview.sections.map(s=>`<option value="${esc(s.name)}">${esc(s.name)} · ${s.files}</option>`).join('');
-        sectionMenu.value=section;
+        window.dispatchEvent(new Event('uvyazka-document-scope'));
+        const scroll = tree.scrollTop;
+        const focusedTab = document.activeElement?.dataset.tab;
+        const focusedNode = tree.contains(document.activeElement);
+        tree.innerHTML = treeMarkup(overview);
+        tree.scrollTop = scroll;
+        if (focusedNode) tree.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+        find('breadcrumb').innerHTML = (currentScope(overview).length ? currentScope(overview) : ['Весь проект'])
+          .map(part=>`<span>${esc(part)}</span>`).join('<span class="register-breadcrumb-divider" aria-hidden="true">/</span>');
+        const pdfCount = Object.values(overview.pdf).reduce((sum,n)=>sum+n,0);
+        const unresolved = [
+          ['not_found','Без совпадения'],
+          ['designation_conflict','Нужно сверить шифр'],
+          ['name_candidate','Кандидаты DWG'],
+          ['unread_identifier','Нужна проверка номера']
+        ];
+        find('signals').innerHTML = `<span>Файлы <strong>${overview.files}</strong></span>
+          ${pdfCount ? `<span>PDF прочитано <strong>${overview.pdf.read || 0}/${pdfCount}</strong></span>` : ''}
+          ${unresolved.filter(([key])=>overview.checks[key]).map(([key,title])=>
+            `<button type="button" class="register-signal" data-check-filter="${key}" aria-pressed="${tab==='checks'&&filter===key}">${title} <strong>${overview.checks[key]}</strong></button>`).join('')}`;
         queryBox.placeholder = tab==='participants' ? 'Процесс, роль, имя или организация' : 'Имя, шифр или номер листа';
         find('summary').innerHTML = summaryMarkup(overview);
         root.querySelector('.register-tabs').innerHTML = Object.entries(tabs).map(([key,label])=>`<button type="button" data-tab="${key}" aria-pressed="${tab===key}">${label}</button>`).join('');
+        if (Object.hasOwn(tabs,focusedTab)) root.querySelector(`[data-tab="${focusedTab}"]`)?.focus({preventScroll:true});
+        displayedItems = data.items;
         if (tab==='participants') {
+          find('toolbar-filter').replaceChildren();
           participantItems = data.items;
           const settingsOpen = find('participant-settings')?.open;
           report.innerHTML = participantsMarkup(data);
@@ -225,16 +339,17 @@
           return;
         }
         const options = tab==='files' ? {...types,...Object.fromEntries(Object.keys(overview.roles).map(key=>[`role:${key}`,roles[key]]))} : statuses;
+        find('toolbar-filter').innerHTML = `<label class="sr-only" for="register-rows-filter">${tab==='files' ? 'Тип документа' : 'Результат сверки'}</label><select data-filter id="register-rows-filter"><option value="">${tab==='files' ? 'Все типы' : 'Все результаты'}</option>${Object.entries(options).map(([key,label])=>`<option value="${esc(key)}" ${key===filter ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
         const settingsOpen = find('building-settings')?.open;
-        report.innerHTML = `${tab==='map' ? sectionMap(overview)+processMap(processes) : ''}<div class="register-filter"><label>${tab==='files' ? 'Тип документа' : 'Результат сверки'} <select data-filter><option value="">Все</option>${Object.entries(options).map(([key,label])=>`<option value="${key}" ${key===filter ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
-          ${tab==='files' ? '' : '<small>Сверка по прочитанным штампам и именам файлов. Статус выпуска требует подтверждения.</small>'}</div>
+        report.innerHTML = `${tab==='map' ? sectionMap(overview)+processMap(processes) : ''}
           ${data.items.length ? (tab==='files' ? fileTable(data.items) : relationTable(data.items)) : `<div class="empty">${tab==='files' ? 'По этому фильтру файлов в реестре нет.' : 'В этом наборе нет прочитанных строк. Выберите раздел или запустите сверку PDF.'}</div>`}
           <div class="table-meta">${data.total} ${tab==='files' ? 'файлов' : 'строк'}<div class="pagination">
           <button type="button" data-register-page="-1" ${offset ? '' : 'disabled'}>Назад</button>
-          <button type="button" data-register-page="1" ${data.next_offset===null ? 'disabled' : ''}>Далее</button></div></div>`;
+          <button type="button" data-register-page="1" ${data.next_offset===null ? 'disabled' : ''}>Далее</button></div></div>
+          ${tab==='map' ? buildingSettings(overview) : ''}`;
         if (settingsOpen && find('building-settings')) find('building-settings').open = true;
       } catch (error) {
-        if (job===generation && root.isConnected && (section || building || stage) && !sectionMenu.options.length) {
+        if (job===generation && root.isConnected && (section || building || stage) && !tree.childElementCount) {
           stage = '';
           building = '';
           section = '';
@@ -242,6 +357,8 @@
         } else if (job===generation && root.isConnected) {
           report.innerHTML = `<p class="empty" role="alert">${esc(error.message)}</p>`;
         }
+      } finally {
+        if (job===generation) report.removeAttribute('aria-busy');
       }
     }
 
@@ -285,7 +402,7 @@
       }
     }
 
-    root.querySelector('form').addEventListener('submit', event=>{event.preventDefault();query=queryBox.value;offset=0;void render();});
+    find('search').addEventListener('submit', event=>{event.preventDefault();query=queryBox.value;offset=0;void render();});
     root.addEventListener('submit', event=>{
       if (event.target.matches('[data-participant-form]')) {
         event.preventDefault();
@@ -310,18 +427,37 @@
       void saveBuilding(assignment,event.submitter || event.target.querySelector('button'));
     });
     root.addEventListener('change', event=>{
-      if (event.target===stageMenu) {stage=stageMenu.value;building='';section='';filter='';process='';offset=0;void render();}
-      if (event.target===buildingMenu) {building=buildingMenu.value;section='';filter='';process='';offset=0;void render();}
-      if (event.target===sectionMenu) {section=sectionMenu.value;filter='';process='';offset=0;void render();}
       if (event.target.matches('[data-filter]')) {filter=event.target.value;offset=0;void render();}
       if (event.target.matches('[data-process]')) {process=event.target.value;void render();}
       if (event.target.matches('[data-participant-form] [name=kind]')) {
         event.target.form.elements.organization.disabled=event.target.value!=='person';
       }
     });
+    root.addEventListener('keydown', event=>{
+      if (event.key==='Escape' && selectedIndex!==null && !statisticsDialog.open) {
+        event.preventDefault();
+        closeInspector(true);
+      }
+    });
     root.addEventListener('click', event=>{
       const button = event.target.closest('button');
-      if (!button) return;
+      if (!button) {
+        const row = event.target.closest('[data-row-index]');
+        if (row && !event.target.closest('a')) showInspector(Number(row.dataset.rowIndex),false);
+        return;
+      }
+      if (button.hasAttribute('data-row')) {showInspector(Number(button.dataset.row),event.detail===0);return;}
+      if (button.hasAttribute('data-close-inspector')) {closeInspector(true);return;}
+      if (button.hasAttribute('data-statistics')) {statisticsDialog.showModal();return;}
+      if (button.hasAttribute('data-close-statistics')) {statisticsDialog.close();return;}
+      if (button.hasAttribute('data-copy-path')) {
+        const path = find('original-path');
+        const status = find('copy-status');
+        Promise.resolve().then(()=>navigator.clipboard.writeText(path.value))
+          .then(()=>{status.textContent='Путь скопирован';})
+          .catch(()=>{path.select();status.textContent='Путь выделен для копирования';});
+        return;
+      }
       const {tab:selected,type,mapSection,mapBuilding,mapStage,registerPage,editFolder,editStage,editBuilding,editSection,unlinkFolder} = button.dataset;
       if (button===scanButton) {void scan();return;}
       if (button.dataset.mapProcess) {tab='participants';process=button.dataset.mapProcess;void render();return;}
@@ -343,9 +479,17 @@
         fields.building.focus();
         return;
       }
-      if (selected) {tab=selected;filter='';offset=0;}
-      else if (type) {tab='files';filter=filter===type?'':type;offset=0;}
-      else if (mapSection!==undefined) {stage=mapStage || '';building=mapBuilding || '';section=mapSection;filter='';offset=0;}
+      if (selected) {if (tab===selected) return;tab=selected;filter='';offset=0;}
+      else if (type) {tab='files';filter=filter===type?'':type;offset=0;statisticsDialog.close();}
+      else if (button.dataset.checkFilter) {
+        filter=tab==='checks'&&filter===button.dataset.checkFilter?'':button.dataset.checkFilter;
+        tab='checks';
+        offset=0;
+      }
+      else if (mapSection!==undefined) {
+        stage=mapStage || '';building=mapBuilding || '';section=mapSection;process='';offset=0;
+        if (matchMedia('(max-width: 760px)').matches) find('scope-pane').open=false;
+      }
       else if (registerPage) offset=Math.max(0,offset+Number(registerPage)*count);
       else return;
       void render();

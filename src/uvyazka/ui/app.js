@@ -25,10 +25,34 @@ function locatorName(l) {
   if (l.kind === 'docx_table_row') return `Таблица ${l.table}, строка ${l.row}`;
   return 'Строка: ' + (l.line || l.row || '—');
 }
-let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'overview', offset = 0, timer, generation = 0, resultGeneration = 0;
+let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'overview', offset = 0, timer, generation = 0;
 let analyticsProject='', projectsLight=false;
-const routes = {overview:'Обзор проекта',registry:'Реестр и карта',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',documents:'Документы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
-const needsAnalytics = () => !['#specifications','#registry','#norms','#equipment'].includes(location.hash);
+const routes = {overview:'Обзор проекта',documents:'Документы',viewer:'3D-вьювер',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
+const needsAnalytics = () => !['#specifications','#registry','#documents','#viewer','#norms','#equipment'].includes(location.hash);
+const sidebarRoutes = Object.entries(routes).filter(([key])=>!['documents','viewer','simulation'].includes(key));
+function viewerUrl(mode='') {
+  const params = new URLSearchParams();
+  if(current) params.set('project',current);
+  if(mode) params.set('mode',mode);
+  const scope = new URLSearchParams(location.search);
+  for (const key of ['register_view','register_stage','register_building','register_section','register_process']) {
+    if(scope.has(key)) params.set(key,scope.get(key));
+  }
+  return '/simulation/'+(params.size?'?'+params:'');
+}
+function updateProjectBar() {
+  $('#project-model').href = viewerUrl();
+  $('#project-schedule').href = viewerUrl('schedule');
+  if(view==='documents') $('#project-documents').setAttribute('aria-current','page');
+  else $('#project-documents').removeAttribute('aria-current');
+}
+function showProjectName(name) {
+  const label = $('#project-name');
+  label.textContent = name;
+  label.title = name;
+  document.title = name+' — Увязка';
+}
+window.addEventListener('uvyazka-document-scope',updateProjectBar);
 function url(path) { const u = new URL(path, location.origin); u.searchParams.set('project_id', current); return u.pathname + u.search; }
 async function api(path) { const r = await fetch(path === '/api/projects' ? path : url(path)); const d = await r.json(); if (!r.ok) throw Error(d.error); return d; }
 function badge(s) { return `<span class="badge ${esc(s)}">${esc(statusNames[s] || s)}</span>`; }
@@ -48,37 +72,48 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-automatic-
 function filterBar(placeholder) { return `<div class="toolbar"><label class="search"><span class="sr-only">Поиск</span><input id="query" placeholder="${esc(placeholder)}" aria-label="Поиск"></label></div>`; }
 async function loadProject(id) {
   const previousProject=current; const revision = ++generation; clearTimeout(timer); current = id; $('#detail').close();
-  const u = new URL(location.href); u.searchParams.set('project', id); if(previousProject&&previousProject!==id){u.searchParams.delete('structure_table');u.searchParams.delete('structure_analysis');u.searchParams.delete('structure_task');} history.replaceState(null, '', u);
+  const u = new URL(location.href); u.searchParams.set('project', id);
+  if(previousProject&&previousProject!==id){
+    for (const key of ['structure_table','structure_analysis','structure_task','register_stage','register_building','register_section','register_process']) u.searchParams.delete(key);
+  }
+  history.replaceState(null, '', u);
+  updateProjectBar();
   if(!needsAnalytics()){
     const entry=projects.find(p=>p.id===id);
     $('#project-select').value=id;
-    $('#project-name').textContent=entry?.name||id;
-    document.title=(entry?.name||id)+' — Увязка';
+    showProjectName(entry?.name||id);
     $('#snapshot').textContent='';
     await route();return;
   }
   const data = await Promise.all([api('/api/status'),api('/api/facts'),api('/api/checks'),api('/api/summary')]); if (revision !== generation) return;
   analyticsProject=id;
   [status,{facts},{checks},summary] = data; $('#project-select').value = id;
-  $('#project-name').textContent = status.project.name; document.title = status.project.name + ' — Увязка';
+  showProjectName(status.project.name);
   $('#snapshot').textContent = new Date(status.snapshot.snapshot_created).toLocaleString('ru-RU');
   $('#coverage').textContent = `Автоматически найдено числовых фрагментов: ${summary.state?.candidate_count ?? 0}. Записанных наблюдений: ${facts.length}. Смысл, повторы и действующие ревизии требуют проверки.`;
   await route();
 }
 async function route() {
-  view = location.hash.slice(1) || 'overview'; if (!routes[view]) view = 'overview'; offset = 0;
+  view = location.hash.slice(1) || 'overview';
+  if (view==='viewer') { location.replace(viewerUrl()); return; }
+  if (view==='registry') view='documents';
+  if (!routes[view]) view = 'overview';
+  offset = 0;
   if (!current && !['portfolio','norms','equipment'].includes(view)) view = 'intake';
+  updateProjectBar();
   $('#page-title').textContent = routes[view];
   $('.heading p').textContent = view === 'intake' ? 'Папка или ZIP — единая память для человека и модели.' : 'Показатели и их основания в исходных документах.';
-  $('.heading p').hidden = view === 'specifications';
-  $('.heading .eyebrow').hidden = view === 'specifications';
+  $('.heading p').hidden = ['specifications','documents'].includes(view);
+  $('.heading .eyebrow').hidden = ['specifications','documents'].includes(view);
   $('main footer').hidden = view === 'specifications';
-  $('#navigation').innerHTML = Object.entries(routes).map(([key,title]) => `<a href="#${key}" class="nav-item ${key === view ? 'active' : ''}">${esc(title)}</a>`).join('');
-  $('#section-select').innerHTML = Object.entries(routes).map(([key,title]) => `<option value="${key}" ${key === view ? 'selected' : ''}>${esc(title)}</option>`).join('');
+  $('#navigation').innerHTML = sidebarRoutes.map(([key,title]) =>
+    `<a href="#${key}" class="nav-item ${key === view ? 'active' : ''}">${esc(title)}</a>`).join('');
+  $('#section-select').innerHTML = '<option value="" disabled>Другие разделы</option>' +
+    sidebarRoutes.map(([key,title]) => `<option value="${key}">${esc(title)}</option>`).join('');
+  $('#section-select').value = sidebarRoutes.some(([key])=>key===view) ? view : '';
   if(view==='intake'){await window.UvyazkaIntake.mount($('#view'),{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects();history.replaceState(null,'','#overview');await loadProject(id);}});return;}
-  $('.coverage-note').style.display=['norms','equipment','models','specifications','registry'].includes(view)?'none':'';
-  if(view==='registry'){
-    $('.heading p').textContent='Файлы по разделам, ревизии и сверка по ведомостям.';
+  $('.coverage-note').style.display=['norms','equipment','models','specifications','documents'].includes(view)?'none':'';
+  if(view==='documents'){
     await window.UvyazkaFileRegister.mount($('#view'),current);
     return;
   }
@@ -117,7 +152,7 @@ async function route() {
       ['discrepancy','question','unchecked'].map(category=>panel(({discrepancy:'Расхождения в сопоставленных данных',question:'Вопросы к данным',unchecked:'Ещё не проверено'})[category],issueList(checks.filter(c=>c.category===category)))).join('');return;
   }
   if (view === 'simulation') {
-    $('#view').innerHTML = panel('График и пространственная модель', `<div class="detail-info"><p>Расчёт работ с ресурсными ограничениями, воспроизведение и основания длительностей. Геометрия может быть условной.</p><a class="source-button" href="/simulation/?project=${encodeURIComponent(current)}">Открыть график и модель →</a></div>`); return;
+    $('#view').innerHTML = panel('График и пространственная модель', `<div class="detail-info"><p>Расчёт работ с ресурсными ограничениями, воспроизведение и основания длительностей. Геометрия может быть условной.</p><a class="source-button" href="${esc(viewerUrl('schedule'))}">Открыть график →</a></div>`); return;
   }
   if (view === 'coordination') {
     const key = current; const data = await api('/api/coordination/audits'); if (key !== current || view !== 'coordination') return;
@@ -126,29 +161,11 @@ async function route() {
     $('#coordination-issues').dataset.audit = audit.audit_id; offset=0; $('#finding-category').onchange=()=>{offset=0;loadCoordinationIssues().catch(showError);}; await loadCoordinationIssues(); return;
   }
   if (view === 'checks') { $('#view').innerHTML = panel('Сохранённые сопоставления', issueList(checks)); return; }
-  if (view === 'documents' || view === 'search') {
-    $('#view').innerHTML = panel(routes[view], filterBar(view === 'documents' ? 'Название или шифр документа…' : 'Марка, система или ключевые слова…') + '<div id="results"></div>');
-    $('#query').addEventListener('input', () => { clearTimeout(timer); offset = 0; timer = setTimeout(loadResults, 250); });
-    await loadResults(); return;
-  }
   const selected = facts.filter(f => view === 'facts' || f.group === view);
   const withAutomatic=['capacity','quantities','finance'].includes(view);
   $('#view').innerHTML = panel(routes[view], filterBar('Название, номер или значение…') + '<div id="facts-table">' + factTable(selected) + '</div>')+(withAutomatic?panel('Автоматически найдено в документах','<div class="detail-info">Группа предварительная. Смысл, повторы и версии требуют проверки.</div><div id="automatic-data" data-group="'+view+'"></div>'):'');
   $('#query').addEventListener('input', e => { const q = e.target.value.toLowerCase(); $('#facts-table').innerHTML = factTable(selected.filter(f => `${f.id} ${f.name} ${f.value}`.toLowerCase().includes(q)));if(withAutomatic){clearTimeout(timer);offset=0;timer=setTimeout(()=>loadAutomaticData().catch(showError),250);} });
   if(withAutomatic)await loadAutomaticData();
-}
-async function loadResults() {
-  const key = current, routeKey = view, q = $('#query')?.value || '', request = ++resultGeneration; if (!$('#results')) return;
-  try {
-    if (view === 'search') {
-      if (!q) { $('#results').innerHTML = '<div class="empty">Поиск по тексту не заменяет полный обход таблиц. Сканы без OCR могут не попасть в выдачу.</div>'; return; }
-      const data = await api('/api/search?q=' + encodeURIComponent(q)); if (key !== current || routeKey !== view || request !== resultGeneration) return;
-      $('#results').innerHTML = data.results.map(r => `<article class="search-result"><h3>${esc(r.relative_path)}</h3><p>${esc(r.snippet)}</p><button class="source-button" data-source="${esc(JSON.stringify({doc_id:r.doc_id,sha256:r.sha256,parser_revision:r.parser_revision,page_number:r.page_number}))}">Читать источник ↗</button></article>`).join('') || '<div class="empty">Ничего не найдено.</div>';
-    } else {
-      const data = await api(`/api/documents?q=${encodeURIComponent(q)}&offset=${offset}`); if (key !== current || routeKey !== view || request !== resultGeneration) return;
-      $('#results').innerHTML = `<div class="table-wrap"><table><thead><tr><th>Документ</th><th>Обработка</th><th></th></tr></thead><tbody>${data.documents.map(d => `<tr><td class="file-name">${esc(d.relative_path)}<details><summary>Источник</summary><code>DOC-ID ${esc(d.doc_id)}</code></details></td><td>${esc(processingNames[d.index_status] || d.index_status)}${d.error ? '<small class="fact-id">' + UvyazkaLanguage.errorHtml(d.error,"Не удалось прочитать документ. Проверьте, открывается ли исходный файл.") + '</small>' : ''}</td><td>${d.index_status === 'text_indexed' ? `<button class="source-button" data-source="${esc(JSON.stringify({doc_id:d.doc_id,sha256:d.sha256,parser_revision:d.parser_revision,page_number:1}))}">Открыть ↗</button>` : ''}</td></tr>`).join('')}</tbody></table></div><div class="table-meta">Всего ${data.total}<div class="pagination"><button data-page="prev" ${offset ? '' : 'disabled'}>Назад</button><button data-page="next" ${data.next_offset === null ? 'disabled' : ''}>Далее</button></div></div>`;
-    }
-  } catch (e) { if ($('#results') && key === current && routeKey === view && request === resultGeneration) UvyazkaLanguage.showError($('#results'), e); }
 }
 function show(content) { $('#detail-body').innerHTML = content; if (!$('#detail').open) $('#detail').showModal(); }
 function openFact(id) {
@@ -173,10 +190,10 @@ async function loadCoordinationIssues() {
   target.innerHTML = (data.graph_changed ? '<div class="empty">Граф изменён: проверку нужно повторить.</div>' : '') + (data.changed_documents?.length ? '<div class="empty">Источники изменились; отчёт исторический: '+esc(data.changed_documents.join(', '))+'</div>' : '') + data.items.map(i=>`<article class="issue-card"><span class="badge question">${({discrepancy:"Расхождение",question:"Вопрос",unchecked:"Не проверено"})[i.category] || "Вопрос"}</span><h3>${esc(i.message)}</h3><p>${esc(i.entity_id || 'Проект')} ${esc(i.port_id || '')} ${esc(i.mode || '')}</p><details><summary>Технические данные</summary><code>${esc(i.code)}</code></details>${i.sources?.length ? `<details><summary>Основания</summary><pre>${esc(JSON.stringify(i.sources,null,2))}</pre></details>`:''}</article>`).join('') + `<div class="table-meta">Пунктов в выбранной группе: ${data.total}<div class="pagination"><button data-coord-page="prev" ${offset ? '' : 'disabled'}>Назад</button><button data-coord-page="next" ${data.next_offset === null ? 'disabled' : ''}>Далее</button></div></div>`;
 }
 document.addEventListener('click', e => { const b=e.target.closest('[data-coord-page]'); if(b){offset=Math.max(0,offset+(b.dataset.coordPage==='next'?40:-40));loadCoordinationIssues().catch(showError);} });
-document.addEventListener('click', e => { const b = e.target.closest('[data-fact],[data-source],[data-next-source],[data-project],[data-page]'); if (!b) return; if (b.dataset.fact) openFact(b.dataset.fact); else if (b.dataset.source) openSource(JSON.parse(b.dataset.source)); else if (b.dataset.nextSource) {const s=JSON.parse(b.dataset.nextSource);openSource(s,s.offset);} else if (b.dataset.project) {location.hash='overview';loadProject(b.dataset.project).catch(showError);} else {offset=Math.max(0,offset+(b.dataset.page==='next'?30:-30));loadResults();} });
+document.addEventListener('click', e => { const b = e.target.closest('[data-fact],[data-source],[data-next-source],[data-project]'); if (!b) return; if (b.dataset.fact) openFact(b.dataset.fact); else if (b.dataset.source) openSource(JSON.parse(b.dataset.source)); else if (b.dataset.nextSource) {const s=JSON.parse(b.dataset.nextSource);openSource(s,s.offset);} else if (b.dataset.project) {location.hash='overview';loadProject(b.dataset.project).catch(showError);} });
 function showError(e) { UvyazkaLanguage.showError($('#view'), e); }
 $('#project-select').addEventListener('change', e => loadProject(e.target.value).catch(showError));
-$('#section-select').addEventListener('change', e => location.hash = e.target.value);
+$('#section-select').addEventListener('change', e => { if(e.target.value) location.hash = e.target.value; });
 $('#close-detail').addEventListener('click', () => $('#detail').close());
 window.addEventListener('hashchange', () => (current&&analyticsProject!==current&&needsAnalytics()?loadProject(current):route()).catch(showError));
 async function refreshProjects(light=false) {

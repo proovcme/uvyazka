@@ -23,7 +23,7 @@ def serve_get(handler, workspace, token, path, query):
         register = FileRegister(workspace, query['project_id'])
         handler.send(register.rows(query.get('section',''), query.get('kind','overview'), query.get('q',''),
                                    query.get('type',''), int(query.get('offset',0)), int(query.get('limit',40)),
-                                   query.get('building',''), query.get('stage','')))
+                                   query.get('building',''), query.get('stage',''), sort=query.get('sort','')))
     else:
         handler.send({'error':'Неизвестный адрес реестра'}, status=404)
     return True

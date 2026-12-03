@@ -1,0 +1,79 @@
+:root {
+  --ui: var(--uvyazka-font);
+}
+.viewer-app .app-header {
+  height: auto;
+  min-height: 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  border-bottom: 0;
+}
+.viewer-toolbar {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  min-width: 0;
+  gap: 8px;
+  padding: 3px 14px;
+  border-bottom: 1px solid var(--uvyazka-edge);
+  background: var(--uvyazka-paper);
+}
+.viewer-toolbar .file-heading { display: flex; padding: 0; min-width: 0; }
+.viewer-toolbar .file-heading h1 { margin: 0; font-size: 13px; font-weight: 600; }
+.viewer-toolbar .header-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  font-size: 12px;
+}
+.viewer-toolbar .header-actions :is(a,button) {
+  flex: 0 0 auto;
+  min-height: 32px;
+  max-width: none;
+  align-content: center;
+  padding: 5px 8px;
+  font-size: inherit;
+  white-space: nowrap;
+  color: var(--uvyazka-ink);
+}
+.viewer-toolbar .header-actions a:not([hidden]) { display: inline-flex; align-items: center; }
+.viewer-toolbar .header-actions button:not(.add-model-primary):hover { background: var(--uvyazka-surface); }
+.viewer-toolbar .header-actions :is(#open-model-data,#open-specifications) { color: var(--uvyazka-ink); }
+.viewer-app :is(.add-model-primary,button.primary,#browser-plan) {
+  background: var(--uvyazka-accent);
+  border-color: var(--uvyazka-accent);
+  color: var(--uvyazka-accent-text);
+}
+.viewer-toolbar .header-actions #open-file {
+  background: var(--uvyazka-accent);
+  border-color: var(--uvyazka-accent);
+  color: var(--uvyazka-accent-text);
+}
+.viewer-toolbar .header-actions #theme-toggle { padding: 5px; }
+.viewer-toolbar .header-actions #theme-toggle span { display: none; }
+.viewer-app :is(a,button,input,select,summary):focus-visible { outline-color: var(--uvyazka-accent); }
+.viewer-app :is(.tool-rail>button[aria-expanded=true],.tool-rail>button[aria-pressed=true],
+  .scene-tools button[aria-pressed=true],.inspector-tabs [aria-pressed=true]) { color: var(--uvyazka-accent); }
+.viewer-app .tool-rail>button:is([aria-expanded=true],[aria-pressed=true]):before { background: var(--uvyazka-accent); }
+.viewer-app .inspector-tabs [aria-pressed=true] { border-color: var(--uvyazka-accent); background: var(--uvyazka-accent-wash); }
+.viewer-app .element-item[aria-pressed=true] { background: var(--uvyazka-accent-wash); box-shadow: inset 3px 0 var(--uvyazka-accent); }
+.viewer-app .element-item[aria-pressed=true] svg { color: var(--uvyazka-accent); }
+.viewer-app .tool-rail>button span { font-size: 11px; }
+.viewer-app .model-tree .panel-head h2, .viewer-app .properties-panel .panel-head h2 {
+  font-family: var(--uvyazka-font);
+  font-weight: 650;
+}
+@media (max-width: 780px) {
+  .viewer-toolbar { padding-inline: 8px; }
+  .viewer-toolbar .file-heading { min-width: 90px; }
+}
+@media (max-width: 580px) {
+  .viewer-toolbar { flex-wrap: wrap; gap: 3px; }
+  .viewer-toolbar .file-heading { flex: 1 1 100%; }
+  .viewer-toolbar .header-actions { flex: 1 1 100%; }
+}

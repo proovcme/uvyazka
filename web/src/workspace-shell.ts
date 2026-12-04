@@ -17,10 +17,15 @@ const paths:Record<string,string>={
 export const icon=(name:string)=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[name]||paths.cube}</svg>`;
 export const workspaceShell=`
 <header class="app-header">
- <a class="brand" id="memory-link" href="/" aria-label="Увязка — база проекта">увязка</a>
- <div class="file-heading"><h1 id="file-title">Загрузка модели…</h1><span id="geometry-kind"></span></div>
- <nav class="mode-switch" aria-label="Режим работы"><button id="mode-view" aria-pressed="true">Модель</button><button id="mode-simulate" aria-pressed="false">Симуляция</button><a id="measurement-link" href="/measurements/" hidden>Лист и измерения ↗</a></nav>
- <div class="header-actions"><button id="open-workspace" title="Сохранить сцену, скачать проект или экспортировать IFC">Сохранение и экспорт</button><button id="theme-toggle" title="Переключить тему">Тёмная тема</button><a id="back" href="/">База проекта</a><button id="replace-model" title="Открыть файл вместо всех моделей текущей сцены. Добавить к сцене — соседняя кнопка.">Открыть файл</button><button id="open-file" class="add-model-primary" aria-label="Добавить модель" title="Добавить RVT, IFC, NWD или NWC к сцене">${icon('open')}<span>Добавить модель</span></button></div>
+ <div class="project-bar">
+  <a class="project-bar-brand" id="memory-link" href="/" aria-label="Увязка — обзор проекта"><span class="project-bar-mark" aria-hidden="true">У</span>Увязка</a>
+  <div class="project-bar-context"><span class="project-bar-name" id="viewer-project-name">Проект</span></div>
+  <nav class="project-bar-nav" aria-label="Представления проекта"><a id="back" href="/#documents">Документы</a><button type="button" id="mode-view" aria-pressed="true">Модель</button><button type="button" id="mode-simulate" aria-pressed="false">График</button></nav>
+ </div>
+ <div class="viewer-toolbar">
+  <div class="file-heading"><h1 id="file-title">Загрузка модели…</h1><span id="geometry-kind"></span></div>
+  <div class="header-actions"><a id="measurement-link" href="/measurements/" hidden>Лист и измерения ↗</a><button id="open-workspace" title="Сохранить сцену, скачать проект или экспортировать IFC">Сохранение и экспорт</button><button id="theme-toggle" title="Переключить тему">Тёмная тема</button><button id="replace-model" title="Открыть файл вместо всех моделей текущей сцены. Добавить к сцене — соседняя кнопка.">Открыть файл</button><button id="open-file" class="add-model-primary" aria-label="Добавить модель" title="Добавить RVT, IFC, NWD или NWC к сцене">${icon('open')}<span>Добавить модель</span></button></div>
+ </div>
 </header>
 <main>
  <nav class="tool-rail" aria-label="Инструменты модели">

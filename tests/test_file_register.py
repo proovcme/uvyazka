@@ -66,11 +66,22 @@ def test_original_paths_missing_rows_and_cross_section_links(tmp_path, monkeypat
     assert conflict['targets'][0]['designation'] == 'DEMO-1-АР.СО'
     files = service.rows('АР', 'files', file_type='pdf')['items']
     assert files[0]['original_path'] == str(pdf)
+    assert files[0]['text_source'] is None
     assert [(r['source'], r['field'], r['value']) for r in files[0]['revisions']] == [
         ('filename', 'document_version', '02'), ('stamp', 'unlabelled_stamp_code', '00'),
     ]
+    with connection(service.db_path) as db:
+        db.execute("update documents set index_status='text_indexed', parser_revision='fixture' where doc_id=?",
+                   (files[0]['doc_id'],))
+    assert service.rows('АР', 'files', file_type='pdf')['items'][0]['text_source'] == {
+        'doc_id': files[0]['doc_id'], 'sha256': digest(pdf), 'parser_revision': 'fixture', 'page_number': 1,
+    }
     assert {p: p.read_bytes() for p in root.rglob('*') if p.is_file()} == before
     assert {p.suffix for p in workspace.home.rglob('*') if p.is_file()} <= {'.sqlite3', '.session'}
+
+    register_file(workspace, root, 'АР/01 Старый план.bak', b'backup')
+    ordered = service.rows('АР', 'files', sort='documents')['items']
+    assert [row['type'] for row in ordered] == ['drawings', 'pdf', 'support']
 
     mtime = pdf.stat().st_mtime_ns
     os.utime(pdf, ns=(mtime, mtime + 2_000_000_000))

@@ -183,6 +183,44 @@ class Workspace:
             result.append(item)
         return {"projects": result, "default_project": rows[0]["project_id"] if rows else None}
 
+    def source_roots(self, project_id: str, *, _db=None) -> dict[str, Path]:
+        primary = Path(self.project(project_id)["source_root"])
+        with (connection(self.db_path(project_id), readonly=True) if _db is None else nullcontext(_db)) as db:
+            if not db.execute("select 1 from sqlite_master where name='linked_source_folders'").fetchone():
+                return {"": primary}
+            linked = {row["alias"]: Path(row["source_root"]) for row in
+                      db.execute("select alias,source_root from linked_source_folders order by alias")}
+        return {"": primary, **linked}
+
+    def link_source_folder(self, project_id: str, alias: str, source_root: str) -> dict:
+        self.valid_id(alias)
+        path = Path(source_root).expanduser()
+        if not path.is_absolute():
+            raise ValueError("An absolute source_root is required")
+        root = path.resolve(strict=True)
+        if not root.is_dir() or root.is_relative_to(self.home) or self.home.is_relative_to(root):
+            raise ValueError("Choose a source folder outside the project state")
+        with connection(self.db_path(project_id)) as db:
+            db.execute("begin immediate")
+            roots = self.source_roots(project_id, _db=db)
+            if alias in roots:
+                if roots[alias] != root:
+                    raise ValueError("Source alias is already in use for another folder")
+                return {"alias": alias, "source_root": str(root), "reused": True}
+            if any(root.is_relative_to(existing) or existing.is_relative_to(root)
+                   for existing in roots.values()):
+                raise ValueError("Linked source folders must not overlap")
+            if any(item.name.casefold() == alias.casefold() for item in roots[""].iterdir()):
+                raise ValueError("Source alias collides with a primary folder or file")
+            if db.execute("select 1 from documents where casefold(relative_path)=? or"
+                          " substr(casefold(relative_path),1,?)=?",
+                          (alias.casefold(), len(alias) + 1, alias.casefold() + "/")).fetchone():
+                raise ValueError("Source alias collides with registered documents")
+            db.execute("create table if not exists linked_source_folders("
+                       "alias text primary key, source_root text unique not null)")
+            db.execute("insert into linked_source_folders values (?,?)", (alias, str(root)))
+        return {"alias": alias, "source_root": str(root), "reused": False}
+
     def project_status(self, project_id: str) -> dict:
         project = self.project(project_id)
         with connection(self.db_path(project_id), readonly=True) as db:
@@ -213,15 +251,20 @@ class Workspace:
             uploaded = None
             if db.execute("select 1 from sqlite_master where name='uploaded_sources'").fetchone():
                 uploaded = db.execute('select relative_path from uploaded_sources where doc_id=?',(doc_id,)).fetchone()
+            roots = self.source_roots(project_id, _db=db)
         if row is None:
             raise ValueError("Unknown document in selected project")
         record = dict(row)
-        root = Path(self.project(project_id)["source_root"]).resolve()
+        root = roots[""].resolve()
         relative = record['relative_path']
         if uploaded:
             parent=self.db_path(project_id).parent.resolve();root=(parent/'uploads').resolve()
             if not root.is_relative_to(parent):raise ValueError('Upload directory is outside the project state')
             relative=uploaded['relative_path']
+        else:
+            alias, separator, nested = relative.partition("/")
+            if separator and alias in roots:
+                root, relative = roots[alias].resolve(), nested
         target = (root / relative).resolve()
         if target == root or not target.is_relative_to(root):
             raise ValueError("Source is outside the project's source root")

@@ -35,6 +35,8 @@ import {timelineRows,timeLabel} from './timeline';
 import type {TimelineUnit} from './timeline';
 import './style.css';
 import './appearance.css';
+import '../../src/uvyazka/ui/project-shell.css';
+import './project-workspace.css';
 import { browserPanel } from './browser-panel';
 import type { BrowserRun } from './browser-panel';
 import { workScenes } from './scenes';
@@ -66,7 +68,11 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp
 let selectedId:string|null=null;
 const selection=new Set<string>();let networkHighlights=new Set<string>();const visibilityHistory:{hidden:string[];apply3d:boolean;filters?:ViewerState['filters']}[]=[];
 let workspaceMode: "view"|"simulate" = "view", cadFrame:HTMLIFrameElement|null=null;
-let project = new URL(location.href).searchParams.get('project') || '';
+const entryParams = new URL(location.href).searchParams;
+const entryProject = entryParams.get('project') || '';
+const entrySchedule = entryParams.get('mode')==='schedule';
+const documentScopeKeys = ['register_view','register_stage','register_building','register_section','register_process'];
+let project = entryProject;
 let measurementProject=project||'browser-local';
 let sceneMembers:SceneMember[]=[],loadedBinary:ArrayBuffer|null=null;
 let sceneVersion=0,sceneCompositionOpen=false,scenePreparation:AbortController|null=null,revisionPreparation:AbortController|null=null;
@@ -252,10 +258,22 @@ function renderState() {
 async function loadProject(id:string,skipModel=false) {
   measurementProject=id;
   ++sceneVersion;sceneMembers=[];renderMembers();++generation; ++modelGeneration; touring=false;el('tour').setAttribute('aria-pressed','false'); if(clock) clock.playing=false; project=id; el('error').hidden=true;
-  el<HTMLAnchorElement>('back').href=DEMO?'https://locia.work/':'/?project='+encodeURIComponent(id); if(DEMO)el('back').textContent='locia.work ↗'; if(!DEMO)el<HTMLAnchorElement>('memory-link').href=el<HTMLAnchorElement>('back').href;
+  const projectUrl = new URLSearchParams({project:id});
+  const projectName = el<HTMLSelectElement>('projects').selectedOptions[0]?.textContent?.trim() || 'Проект';
+  el('viewer-project-name').textContent=projectName;
+  el('viewer-project-name').title=projectName;
+  if(!DEMO){
+    el<HTMLAnchorElement>('memory-link').href='/?'+projectUrl;
+    for(const key of documentScopeKeys) if(id===entryProject && entryParams.has(key)) projectUrl.set(key,entryParams.get(key)!);
+    el<HTMLAnchorElement>('back').href='/?'+projectUrl+'#documents';
+  }
   el('measurement-link').hidden=DEMO;
   if(!DEMO)el<HTMLAnchorElement>('measurement-link').href='/measurements/?project='+encodeURIComponent(id);
-  history.replaceState(null,'','?project='+encodeURIComponent(id)+(performanceDiagnostics?'&diagnostics=performance':'')+(individualRendering?'&rendering=individual':'')+(legacyInteractions?'&interactions=legacy':''));
+  if(workspaceMode==='simulate')projectUrl.set('mode','schedule');
+  if(performanceDiagnostics)projectUrl.set('diagnostics','performance');
+  if(individualRendering)projectUrl.set('rendering','individual');
+  if(legacyInteractions)projectUrl.set('interactions','legacy');
+  history.replaceState(null,'','?'+projectUrl);
   const key=project; const [models,runs]=await Promise.all([api<{items:{model_id:string;name:string}[]}>('models'),api<{items:{run_id:string;scenario_id:string;scenario_revision:number;duration_minutes:number;name?:string}[]}>('runs')]); if(key!==project)return;
   el<HTMLSelectElement>('models').innerHTML='<option value="">Без геометрии</option>'+models.items.map(m=>`<option value="${esc(m.model_id)}">${esc(m.name)}</option>`).join('');
   el<HTMLSelectElement>('runs').innerHTML='<option value="">Выберите расчёт</option>'+runs.items.map(r=>`<option value="${esc(r.run_id)}">${esc(r.name||r.scenario_id)} · ревизия ${r.scenario_revision} · ${r.duration_minutes} мин</option>`).join('');
@@ -312,11 +330,14 @@ el('cut-axis').onchange=updateCut;el('cut-reverse').onchange=updateCut;
 el('cut-box').onclick=()=>{if(!viewer?.sectionBox(true))error('Выберите элемент для ограничения области');else el('cut-height').textContent='Область + 50 мм';};
 el('xray').onclick=()=>{const active=el('xray').getAttribute('aria-pressed')!=='true';el('xray').setAttribute('aria-pressed',String(active));viewer?.setXray(active,model?.elements??[]);};
 document.body.classList.add('viewer-app','schedule-open');document.body.dataset.mode='view';
-if(DEMO){const downloads=document.createElement('a');downloads.href='./downloads/';downloads.textContent='Исходники';el('back').before(downloads);el('back').hidden=true;document.body.classList.add('public-demo');el<HTMLAnchorElement>('memory-link').href='https://github.com/proovcme/uvyazka';document.querySelector('.notice')!.textContent='Учебная модель. Откройте свой файл для просмотра или перейдите в «Симуляцию», чтобы изучить сценарий строительства.';}
+if(DEMO){const downloads=document.createElement('a');downloads.href='./downloads/';downloads.textContent='Исходники';el('open-workspace').before(downloads);el('back').hidden=true;document.body.classList.add('public-demo');el<HTMLAnchorElement>('memory-link').href='https://github.com/proovcme/uvyazka';document.querySelector('.notice')!.textContent='Учебная модель. Откройте свой файл или перейдите в «График», чтобы изучить сценарий строительства.';}
 function setMode(mode:'view'|'simulate') {
   if(mode==='simulate'&&cadFrame){error('DWG открыт как чертёж. Для симуляции загрузите IFC или RVT с геометрией и рассчитайте сценарий.');return;}
   spatial.reset();workspaceMode=mode;document.body.dataset.mode=mode;
   el('mode-view').setAttribute('aria-pressed',String(mode==='view'));el('mode-simulate').setAttribute('aria-pressed',String(mode==='simulate'));
+  const modeUrl=new URL(location.href);
+  if(mode==='simulate')modeUrl.searchParams.set('mode','schedule');else modeUrl.searchParams.delete('mode');
+  if(modeUrl.href!==location.href)history.replaceState(null,'',modeUrl);
   if(clock)clock.playing=false;touring=false;last=0;cancelAnimationFrame(frame);el('tour').setAttribute('aria-pressed','false');
   setPanel('tree',!matchMedia('(max-width: 650px)').matches);setPanel('inspector',!matchMedia('(max-width: 950px)').matches);
   applySceneVisibility();
@@ -571,7 +592,8 @@ async function demoExamples(){
   if(initialExample&&examples.some(e=>e.id===initialExample))await openExample(initialExample);
   else {if(!model&&examples[0]?.kind==='model')await loadModel(examples[0].id);picker.value=model?.model_id||examples[0]?.id||'';document.dispatchEvent(new CustomEvent('scene-model-changed',{detail:model}));}
 }
-initialLoad=(async()=>{try{const r=await fetch(DEMO?'./demo/projects.json':'/api/projects');const d=await r.json();if(project==='browser-local')return;el<HTMLSelectElement>('projects').innerHTML=d.projects.map((p:{id:string;name:string})=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');project=project||d.default_project;if(project){el<HTMLSelectElement>('projects').value=project;await loadProject(project,DEMO&&!!initialExample);await demoExamples();}else error('Сначала зарегистрируйте проект или запустите uvyazka demo.');}catch(e){error(e);}})();
+if(entrySchedule)setMode('simulate');
+initialLoad=(async()=>{try{const r=await fetch(DEMO?'./demo/projects.json':'/api/projects?light=1');const d=await r.json();if(project==='browser-local')return;el<HTMLSelectElement>('projects').innerHTML=d.projects.map((p:{id:string;name:string})=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');project=project||d.default_project;if(project){el<HTMLSelectElement>('projects').value=project;await loadProject(project,DEMO&&!!initialExample);await demoExamples();}else error('Сначала зарегистрируйте проект или запустите uvyazka demo.');}catch(e){error(e);}})();
 
 if(lesSourceTarget&&!DEMO)void initialLoad.then(()=>showLesSource(lesSourceTarget,()=>model,id=>{setMode('view');setElementVisibility([id],true);selectElement(id);viewer?.focusTargets([id]);},{
   prepareModel:async(target,signal)=>{if(project!==target.project)throw Error('Проект изменился.');const id=await sceneForSource(target,signal);if(!id)throw Error('Однозначная сохранённая сцена этой редакции не найдена.');if(signal.aborted||project!==target.project)throw Error('Открытие отменено.');await loadModel(id,()=>!signal.aborted&&project===target.project);if(signal.aborted||project!==target.project)throw Error('Открытие отменено.');el<HTMLSelectElement>('models').value=id;},

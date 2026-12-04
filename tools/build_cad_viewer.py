@@ -12,6 +12,14 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'integrations/cad-viewer'
 
+def checked_source_hash(path: Path, entry: dict) -> str:
+    with path.open('rb') as source:
+        actual = hashlib.file_digest(source, 'sha256').hexdigest()
+    # Codeload can archive the same commit under the old or the renamed repository's root.
+    if actual not in (entry['sha256'], entry.get('alternate_sha256')):
+        raise ValueError('Source checksum mismatch: ' + entry['name'])
+    return actual
+
 def build(destination: Path):
     cache = ROOT / '.uvyazka-build/cad-sources'
     cache.mkdir(parents=True, exist_ok=True)
@@ -25,11 +33,10 @@ def build(destination: Path):
         if not saved.is_file():
             with urlopen(item['url'], timeout=120) as response:
                 saved.write_bytes(response.read())
-        if hashlib.sha256(saved.read_bytes()).hexdigest() != item['sha256']:
-            raise ValueError('Source checksum mismatch: ' + item['name'])
+        actual = checked_source_hash(saved, item)
         folder = 'fonts' if item['name'] in ('NotoSans.ttf', 'OFL.txt') else 'sources'
         shutil.copyfile(saved, public / folder / item['name'])
-        links.append(f'<li><a href="./{folder}/{html.escape(item["name"])}">{html.escape(item["name"])}</a> · SHA-256 {item["sha256"]}</li>')
+        links.append(f'<li><a href="./{folder}/{html.escape(item["name"])}">{html.escape(item["name"])}</a> · SHA-256 {actual}</li>')
     (public / 'fonts/fonts.json').write_text(json.dumps([{'name':['NotoSans'], 'file':'NotoSans.ttf', 'type':'mesh', 'url':'NotoSans.ttf'}]))
     shutil.copyfile(APP / 'LICENSE', public / 'LICENSE')
     with zipfile.ZipFile(public / 'sources/uvyazka-cad-host.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

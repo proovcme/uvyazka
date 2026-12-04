@@ -12,7 +12,8 @@
   {
     "name": "cad-viewer-source.tar.gz",
     "url": "https://codeload.github.com/mlightcad/cad-viewer/tar.gz/300a41537cd55ea86e1b376e1b287561776138cf",
-    "sha256": "5469206843beb963dbc7f001f11fcc53a672ec53e0933227690d7b7ca680bf87"
+    "sha256": "5469206843beb963dbc7f001f11fcc53a672ec53e0933227690d7b7ca680bf87",
+    "alternate_sha256": "f91ee1816bb3ba787c61d47be571260a55a971b0235def4675cfbf7c6c33338b"
   },
   {
     "name": "realdwg-web-source.tar.gz",

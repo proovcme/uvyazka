@@ -38,7 +38,7 @@ class IntakeTests(unittest.TestCase):
         matches = self.ws.search_project(project, "memoletter")["results"]
         self.assertEqual(len(matches), 1)
         document, path = self.ws.source_record(project, matches[0]["doc_id"])
-        self.assertEqual((document["relative_path"], path), ("mail/letter.txt", letter))
+        self.assertEqual((document["relative_path"], path), ("mail/letter.txt", letter.resolve()))
         self.assertIsNotNone(self.ws.search_project(project, "101")["results"][0])
         scan(self.ws, project, source_alias="")
         self.assertEqual(self.ws.search_project(project, "memoletter")["results"][0]["freshness"], "snapshot_metadata_matches")

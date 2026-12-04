@@ -23,12 +23,14 @@ function locatorName(l) {
   if (l.kind === 'excel_row') return `Лист «${l.sheet}», строка ${l.row}, ячейки: ${(l.cells || []).map(c=>c.cell).join(', ')}`;
   if (l.kind === 'docx_paragraph') return 'Абзац документа: ' + l.paragraph;
   if (l.kind === 'docx_table_row') return `Таблица ${l.table}, строка ${l.row}`;
+  if (l.kind === 'docx_textbox') return 'Текстовое поле DOCX: ' + l.textbox;
   return 'Строка: ' + (l.line || l.row || '—');
 }
 let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'overview', offset = 0, timer, generation = 0;
 let analyticsProject='', projectsLight=false;
 const routes = {overview:'Обзор проекта',documents:'Документы',viewer:'3D-вьювер',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
-const needsAnalytics = () => !['#specifications','#registry','#documents','#viewer','#norms','#equipment'].includes(location.hash);
+routes.registers = 'Реестры проекта';
+const needsAnalytics = () => !['#specifications','#registry','#documents','#registers','#viewer','#norms','#equipment'].includes(location.hash);
 const sidebarRoutes = Object.entries(routes).filter(([key])=>!['documents','viewer','simulation'].includes(key));
 function viewerUrl(mode='') {
   const params = new URLSearchParams();
@@ -45,6 +47,8 @@ function updateProjectBar() {
   $('#project-schedule').href = viewerUrl('schedule');
   if(view==='documents') $('#project-documents').setAttribute('aria-current','page');
   else $('#project-documents').removeAttribute('aria-current');
+  if(view==='registers') $('#project-registers').setAttribute('aria-current','page');
+  else $('#project-registers').removeAttribute('aria-current');
 }
 function showProjectName(name) {
   const label = $('#project-name');
@@ -74,7 +78,7 @@ async function loadProject(id) {
   const previousProject=current; const revision = ++generation; clearTimeout(timer); current = id; $('#detail').close();
   const u = new URL(location.href); u.searchParams.set('project', id);
   if(previousProject&&previousProject!==id){
-    for (const key of ['structure_table','structure_analysis','structure_task','register_stage','register_building','register_section','register_process']) u.searchParams.delete(key);
+    for (const key of ['structure_table','structure_analysis','structure_task','register_stage','register_building','register_section','register_process','register','record']) u.searchParams.delete(key);
   }
   history.replaceState(null, '', u);
   updateProjectBar();
@@ -103,8 +107,8 @@ async function route() {
   updateProjectBar();
   $('#page-title').textContent = routes[view];
   $('.heading p').textContent = view === 'intake' ? 'Папка или ZIP — единая память для человека и модели.' : 'Показатели и их основания в исходных документах.';
-  $('.heading p').hidden = ['specifications','documents'].includes(view);
-  $('.heading .eyebrow').hidden = ['specifications','documents'].includes(view);
+  $('.heading p').hidden = ['specifications','documents','registers'].includes(view);
+  $('.heading .eyebrow').hidden = ['specifications','documents','registers'].includes(view);
   $('main footer').hidden = view === 'specifications';
   $('#navigation').innerHTML = sidebarRoutes.map(([key,title]) =>
     `<a href="#${key}" class="nav-item ${key === view ? 'active' : ''}">${esc(title)}</a>`).join('');
@@ -112,9 +116,13 @@ async function route() {
     sidebarRoutes.map(([key,title]) => `<option value="${key}">${esc(title)}</option>`).join('');
   $('#section-select').value = sidebarRoutes.some(([key])=>key===view) ? view : '';
   if(view==='intake'){await window.UvyazkaIntake.mount($('#view'),{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects();history.replaceState(null,'','#overview');await loadProject(id);}});return;}
-  $('.coverage-note').style.display=['norms','equipment','models','specifications','documents'].includes(view)?'none':'';
+  $('.coverage-note').style.display=['norms','equipment','models','specifications','documents','registers'].includes(view)?'none':'';
   if(view==='documents'){
     await window.UvyazkaFileRegister.mount($('#view'),current);
+    return;
+  }
+  if(view==='registers'){
+    await window.UvyazkaProjectRegisters.mount($('#view'),current);
     return;
   }
   if(view==='specifications'){

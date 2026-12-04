@@ -29,7 +29,36 @@ def source_files(root):
                 yield path
 
 
-def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_failed: bool = True, progress=None, doc_ids: list[str] | None = None) -> dict:
+def project_source_files(workspace, project_id, source_alias=None, relative_prefix=None):
+    roots = workspace.source_roots(project_id)
+    if source_alias is not None and source_alias not in roots:
+        raise ValueError("Unknown source folder alias")
+    if relative_prefix is not None:
+        prefix = Path(relative_prefix)
+        if source_alias is None or not prefix.parts or prefix.is_absolute() or prefix.anchor or ".." in prefix.parts:
+            raise ValueError("Use a relative prefix within one selected source folder")
+    for alias, root in roots.items():
+        if source_alias is not None and alias != source_alias:
+            continue
+        if not root.is_dir():
+            raise ValueError("Source root unavailable; previous inventory preserved")
+        selected = root / relative_prefix if relative_prefix is not None else root
+        resolved = selected.resolve(strict=True)
+        if not resolved.is_relative_to(root.resolve()):
+            raise ValueError("Selected source prefix escapes its source folder")
+        if resolved.is_file():
+            paths = [resolved]
+        else:
+            paths = source_files(resolved)
+        for path in paths:
+            relative = path.relative_to(root).as_posix()
+            if not alias and relative.split("/", 1)[0].casefold() in roots:
+                continue
+            yield (alias + "/" + relative if alias else relative), path
+
+
+def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_failed: bool = True, progress=None,
+         doc_ids: list[str] | None = None, source_alias: str | None = None, relative_prefix: str | None = None) -> dict:
     if not 1 <= limit <= 10000:
         raise ValueError("limit must be 1–10000")
     selected=None
@@ -38,16 +67,12 @@ def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_faile
             raise ValueError('Choose 1–100 registered doc_ids')
         selected=set(doc_ids)
         for doc_id in selected:workspace.source_record(project_id,doc_id)
-    root = Path(workspace.project(project_id)["source_root"])
-    if not root.is_dir():
-        raise ValueError("Source root unavailable; previous inventory preserved")
-    candidates = list(source_files(root))
+    candidates = list(project_source_files(workspace, project_id, source_alias, relative_prefix))
     pending = []
     with connection(workspace.db_path(project_id)) as db:
         db.execute("begin immediate")
         seen = set()
-        for path in sorted(candidates):
-            relative = path.relative_to(root).as_posix()
+        for relative, path in sorted(candidates):
             if progress:
                 progress(phase="inventory", current_document=relative, total_files=len(candidates), inventoried=len(seen))
             doc_id = uuid5(NAMESPACE_URL, project_id + "/" + relative).hex
@@ -76,13 +101,24 @@ def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_faile
             db.execute("insert or replace into documents(doc_id,relative_path,extension,sha256,size_bytes,mtime_ns,page_count,index_status,parser_revision,error) values (?,?,?,?,?,?,0,?,?,null)",
                        (doc_id, relative, path.suffix.lower(), sha, stat.st_size, stat.st_mtime_ns, status, revision))
             if supported:
-                pending.append((doc_id, path, sha, revision))
+                pending.append((doc_id, path, sha, revision, relative))
         uploaded=set()
         if db.execute("select 1 from sqlite_master where name='uploaded_sources'").fetchone():
             uploaded={r[0] for r in db.execute('select doc_id from uploaded_sources')}
-        for row in db.execute("select doc_id,index_status from documents").fetchall():
+        aliases = workspace.source_roots(project_id, _db=db)
+        for row in db.execute("select doc_id,index_status,relative_path from documents").fetchall():
             if selected is not None and row['doc_id'] not in selected:continue
             if row['doc_id'] in uploaded:continue
+            if source_alias is not None:
+                head, _, _ = row["relative_path"].partition("/")
+                row_alias = head if head in aliases else ""
+                if row_alias != source_alias:
+                    continue
+            if relative_prefix is not None:
+                prefix = "/".join(part for part in (source_alias, Path(relative_prefix).as_posix().strip("/")) if part)
+                relative = row["relative_path"]
+                if relative != prefix and not relative.startswith(prefix + "/"):
+                    continue
             if row["doc_id"] not in seen:
                 ids = [r[0] for r in db.execute("select chunk_id from chunks where doc_id=?", (row["doc_id"],))]
                 db.executemany("delete from chunk_fts where rowid=?", [(i,) for i in ids])
@@ -92,10 +128,10 @@ def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_faile
     cache = workspace.home / "cache" / READER_REVISION
     cache.mkdir(parents=True, exist_ok=True)
     processed = []; errors = []
-    for doc_id, path, sha, revision in pending[:limit]:
+    for doc_id, path, sha, revision, relative in pending[:limit]:
         try:
             if progress:
-                progress(phase="indexing", current_document=path.relative_to(root).as_posix(), batch_total=min(limit, len(pending)), batch_processed=len(processed)+len(errors))
+                progress(phase="indexing", current_document=relative, batch_total=min(limit, len(pending)), batch_processed=len(processed)+len(errors))
             before = path.stat()
             if sha is None:
                 raise ValueError("Source exceeds 64 MiB")

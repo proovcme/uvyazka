@@ -23,6 +23,8 @@ def engine(suffix):
         # Rebuild older PDF snapshots without invalidating Office/CSV grids.
         revision += '/' + TITLE_BLOCK_PROFILE
     package = {'.pdf': 'PyMuPDF', '.xlsx': 'openpyxl', '.xlsm': 'openpyxl', '.xls':'xlrd'}.get(suffix)
+    if suffix in {'.xlsx', '.xlsm'}:
+        revision += '/ooxml-style-compat-v3'
     try:
         dependency = version(package) if package else 'stdlib'
     except PackageNotFoundError:
@@ -53,7 +55,7 @@ def table(name, rows, columns, **extra):
 
 
 def excel_units(data, start, limit):
-    from openpyxl import load_workbook
+    from .xlsx_compat import load_workbook
     from openpyxl.utils import get_column_letter, range_boundaries
     # Read-only interpretation; neither VBA, links nor formula evaluation is run.
     with archive(data) as z:
@@ -104,14 +106,21 @@ def excel_units(data, start, limit):
                             native_tables=[dict(name=t.name, ref=t.ref, header_rows=t.headerRowCount,
                                                 totals_rows=t.totalsRowCount) for t in sheet.tables.values()])
                 if max_row > 20000 or max_col > 512 or max_row * max_col > MAX_CELLS:
-                    unit['warnings'].append('grid_exceeds_budget_not_extracted')
-                    result.append(unit)
-                    continue
+                    values_present = [c for c in sheet._cells.values() if c.value is not None]
+                    data_row = max((c.row for c in values_present), default=0)
+                    data_col = max((c.column for c in values_present), default=0)
+                    if data_row > 20000 or data_col > 512 or data_row * data_col > MAX_CELLS:
+                        unit['warnings'].append('grid_exceeds_budget_not_extracted')
+                        result.append(unit)
+                        continue
+                    unit['storage_extent'] = {'rows': max_row, 'columns': max_col}
+                    unit['trimmed_style_only_extent'] = True
+                    max_row, max_col = data_row, data_col
                 owners = {}
                 for ref in merges:
                     c1, r1, c2, r2 = range_boundaries(ref)
-                    for r in range(r1, r2+1):
-                        for c in range(c1, c2+1):
+                    for r in range(r1, min(r2, max_row)+1):
+                        for c in range(c1, min(c2, max_col)+1):
                             owners[(r, c)] = dict(anchor=f'{get_column_letter(c1)}{r1}',
                                                  row_span=r2-r1+1, column_span=c2-c1+1)
                 rows = []

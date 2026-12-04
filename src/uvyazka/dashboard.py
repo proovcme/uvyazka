@@ -1,7 +1,7 @@
 """Loopback project view with an explicit, protected native RVT upload route."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 import json
 import hmac
 import threading
@@ -105,6 +105,8 @@ def make_handler(workspace: Workspace):
                                "/measurements.css": ("measurements.css", "text/css")})
                 static.update({"/structure.js": ("structure.js", "text/javascript"), "/structure.css": ("structure.css", "text/css")})
                 static.update({'/file-register.js': ('file-register.js','text/javascript'), '/file-register.css': ('file-register.css','text/css')})
+                static.update({'/project-registers.js': ('project-registers.js', 'text/javascript'),
+                               '/project-registers.css': ('project-registers.css', 'text/css')})
                 static.update({"/search.js": ("search.js", "text/javascript"), "/search.css": ("search.css", "text/css")})
                 static['/norms.js'] = ('norms.js', 'text/javascript')
                 static.update({'/equipment.js': ('equipment.js', 'text/javascript'),
@@ -117,6 +119,34 @@ def make_handler(workspace: Workspace):
                 if request.path == "/api/projects":
                     return self.send(workspace.list_projects(include_status=q.get('light') != '1'))
                 project_id = q.get("project_id", ""); workspace.project(project_id)
+                if request.path.startswith("/api/project-registers/"):
+                    from .project_registers import ProjectRegisters, XLSX_MIME
+                    registers = ProjectRegisters(workspace, project_id)
+                    if request.path == "/api/project-registers/file-classification":
+                        from .file_classification import FileClassification
+                        return self.send(FileClassification(workspace, project_id).read(q["register_id"], q["row_id"]))
+                    if request.path.endswith("/list"):
+                        return self.send(registers.list())
+                    if request.path.endswith("/record"):
+                        return self.send(registers.record(q["register_id"], q["row_id"]))
+                    if request.path.endswith("/evidence"):
+                        return self.send(registers.evidence(q["register_id"],q["row_id"],int(q["source_index"])))
+                    try:
+                        groups = json.loads(q["group_by"]) if "group_by" in q else None
+                        filters = json.loads(q.get("filters", "{}"))
+                        columns = json.loads(q["columns"]) if "columns" in q else None
+                    except json.JSONDecodeError:
+                        raise ValueError("Некорректная группировка или отбор") from None
+                    args = (q["register_id"], groups, q.get("q", ""), filters)
+                    if request.path.endswith("/rows"):
+                        return self.send(registers.view(*args, int(q.get("offset", "0")), int(q.get("limit", "40"))))
+                    if request.path.endswith("/xlsx"):
+                        title, payload = registers.xlsx(*args, columns, q.get("sources", "1") != "0")
+                        filename = quote(title + ".xlsx", safe="")
+                        return self.send(payload, XLSX_MIME, extra_headers={
+                            "Content-Disposition": "attachment; filename=register.xlsx; filename*=UTF-8''" + filename,
+                        })
+                    return self.send({"error": "Not found"}, status=404)
                 if request.path.startswith("/api/coordination/"):
                     from .coordination import Coordination
                     coordination = Coordination(workspace)
@@ -185,6 +215,7 @@ def make_handler(workspace: Workspace):
             catalogue = request.path == '/api/rvt/catalog'
             structure = request.path.startswith('/api/structure/')
             file_register = request.path in {'/api/file-register/scan','/api/file-register/building-folder','/api/file-register/participants'}
+            classification = request.path == '/api/project-registers/file-classification'
             specifications = request.path.startswith('/api/specifications/')
             semantic = request.path=='/api/semantic/build'
             model_data = request.path in {'/api/models/read','/api/models/table'}
@@ -193,13 +224,30 @@ def make_handler(workspace: Workspace):
             equipment = request.path.startswith('/api/equipment/')
             review3d = request.path.startswith('/api/review3d/')
             desktop = request.path=='/api/desktop/backup' and getattr(self.server,'desktop_embed',False)
-            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms and not file_register and not equipment:
+            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms and not file_register and not equipment and not classification:
                 return self.send({"error": "Use explicit MCP tools for observations"}, status=405)
             origin=self.headers.get('Origin')
             from .desktop_http import ORIGINS
             if (origin and origin!='http://'+self.headers['Host'] and not (desktop and origin in ORIGINS)) or not hmac.compare_digest(self.headers.get('X-Uvyazka-Token',''),uploads.token):
                 return self.send({'error':'Open the local dashboard before writing'},status=403)
             try:
+                if classification:
+                    from .file_classification import ClassificationConflict, FileClassification
+                    query = {key: values[0] for key, values in parse_qs(request.query).items()}
+                    if self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type','').split(';')[0] != 'application/json':
+                        raise ValueError('Ожидается JSON-запрос')
+                    length = int(self.headers.get('Content-Length', 0))
+                    if not 2 <= length <= 16384:
+                        raise ValueError('Некорректный объём запроса')
+                    self.connection.settimeout(30)
+                    payload = json.loads(self.rfile.read(length))
+                    if not isinstance(payload, dict) or set(payload) != {'revision', 'changes', 'reason'}:
+                        raise ValueError('Укажите версию, изменения и основание правки')
+                    editor = FileClassification(workspace, query['project_id'])
+                    try:
+                        return self.send(editor.update(query['register_id'], query['row_id'], **payload))
+                    except ClassificationConflict as error:
+                        return self.send({'error': str(error)}, status=409)
                 if rvt_scene:
                     return rvt_scenes.serve(self)
                 if norms:

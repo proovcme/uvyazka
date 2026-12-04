@@ -22,6 +22,27 @@ class IntakeTests(unittest.TestCase):
         (self.source / "AR.txt").write_text(TEXT, encoding="utf-8")
         self.ws = Workspace(self.root / "state"); self.intake = ProjectIntake(self.ws)
 
+    def test_linked_sources_share_search_and_scoped_refresh_preserves_other_sources(self):
+        from uvyazka.ingest import scan
+        external = self.root / "correspondence"
+        external.mkdir()
+        letter = external / "letter.txt"
+        letter.write_text("Synthetic correspondence uses keyword memoletter.", encoding="utf-8")
+        project = self.ws.ensure_folder_project(self.source, "Synthetic", "catalogue")["project"]["project_id"]
+        self.assertFalse(self.ws.link_source_folder(project, "mail", str(external))["reused"])
+        self.assertTrue(self.ws.link_source_folder(project, "mail", str(external))["reused"])
+        with self.assertRaises(ValueError):
+            self.ws.link_source_folder(project, "overlap", str(self.root))
+        scan(self.ws, project, source_alias="")
+        scan(self.ws, project, source_alias="mail", relative_prefix="letter.txt")
+        matches = self.ws.search_project(project, "memoletter")["results"]
+        self.assertEqual(len(matches), 1)
+        document, path = self.ws.source_record(project, matches[0]["doc_id"])
+        self.assertEqual((document["relative_path"], path), ("mail/letter.txt", letter))
+        self.assertIsNotNone(self.ws.search_project(project, "101")["results"][0])
+        scan(self.ws, project, source_alias="")
+        self.assertEqual(self.ws.search_project(project, "memoletter")["results"][0]["freshness"], "snapshot_metadata_matches")
+
     def test_same_folder_converges_across_clients_and_retains_observations(self):
         def register(_):
             return ProjectIntake(Workspace(self.ws.home)).import_folder(self.source, "Synthetic", background=False)

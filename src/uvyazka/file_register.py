@@ -9,7 +9,7 @@ import re
 from .core import connection, digest, encode, file_revision
 from .design_navigation import TITLE_BLOCK_PROFILE, path_hints
 from .file_register_pdf import inspect_pdf, sheet_number, sheet_tokens
-from .ingest import source_files
+from .ingest import project_source_files
 from .pdf_source import PDF_LOCK
 
 READER = f'file-register-v1.2:{TITLE_BLOCK_PROFILE}'
@@ -184,11 +184,9 @@ class FileRegister:
         return rows
 
     def include_folder_files(self, docs):
-        root = Path(self.workspace.project(self.project_id)['source_root'])
         paths = {os.path.normcase(row['relative_path']) for row in docs}
         try:
-            for path in source_files(root):
-                relative = path.relative_to(root).as_posix()
+            for relative, path in project_source_files(self.workspace, self.project_id):
                 if os.path.normcase(relative) in paths:
                     continue
                 try:
@@ -200,7 +198,7 @@ class FileRegister:
                 docs.append(dict(doc_id=None, sha256=None, relative_path=relative, extension=extension, type=kind,
                                  section=file_label(relative), original_path=str(path), size_bytes=size,
                                  pdf_state='unregistered' if kind=='pdf' else None))
-        except OSError:
+        except (OSError, ValueError):
             return False
         docs.sort(key=lambda row: row['relative_path'].casefold())
         return True

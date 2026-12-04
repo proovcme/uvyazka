@@ -42,6 +42,31 @@ def build_server(workspace: Workspace | None = None):
         """
         return intake.import_folder(source_root, name, project_id)
 
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
+    def link_project_source_folder(project_id: str, alias: str, source_root: str) -> dict:
+        """Attach an explicitly authorized local folder to an existing project without copying originals.
+        Documents get stable paths under the alias. Use scan_project_sources to index selected files.
+        """
+        return memory.link_source_folder(project_id, alias, source_root)
+
+    @mcp.tool(annotations=read)
+    def list_project_source_folders(project_id: str) -> dict:
+        """List the primary folder (empty alias) and any linked source folders in this project."""
+        return {"sources": [{"alias": alias, "source_root": str(path)}
+                            for alias, path in memory.source_roots(project_id).items()]}
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
+    def scan_project_sources(project_id: str, source_alias: str, relative_prefix: str | None = None,
+                             limit: int = 20, retry_failed: bool = False) -> dict:
+        """Index one source folder or an explicit file/subfolder within it. Empty alias selects the primary folder.
+        Run more batches while remaining_in_batch is positive. Other source scopes are preserved.
+        """
+        from .ingest import scan
+        if not 1 <= limit <= 100:
+            raise ValueError("Choose 1–100 files per call")
+        return scan(memory, project_id, limit, source_alias=source_alias, relative_prefix=relative_prefix,
+                    retry_failed=retry_failed)
+
     @mcp.tool(annotations=read)
     def get_project_intake(intake_id: str | None = None, project_id: str | None = None, limit: int = 10) -> dict:
         """Read shared UI/MCP intake progress, journal, literal coverage and resumability; no model inference.
@@ -67,6 +92,45 @@ def build_server(workspace: Workspace | None = None):
     def list_projects() -> dict:
         """List explicitly registered projects. Choose project_id for every subsequent call."""
         return memory.list_projects()
+
+    @mcp.tool(annotations=read)
+    def list_project_registers(project_id: str) -> dict:
+        """List shared editable register schemas and revisions for a project."""
+        from .project_registers import ProjectRegisters
+        return ProjectRegisters(memory, project_id).list()
+
+    @mcp.tool(annotations=read)
+    def read_project_register(project_id: str, register_id: str, group_by: list[str] | None = None,
+                              query: str = "", filters: dict[str, str] | None = None, offset: int = 0, limit: int = 40) -> dict:
+        """Read a page of register rows, grouped by any ordered list of field IDs.
+        Filter values are case-insensitive substrings. An empty grouping list shows flat rows.
+        """
+        from .project_registers import ProjectRegisters
+        return ProjectRegisters(memory, project_id).view(register_id, group_by, query, filters, offset, limit)
+
+    @mcp.tool(annotations=read)
+    def read_project_register_record(project_id: str, register_id: str, row_id: str) -> dict:
+        """Read one stable register record with source metadata and linked project records."""
+        from .project_registers import ProjectRegisters
+        return ProjectRegisters(memory, project_id).record(register_id, row_id)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
+    def link_project_register_records(project_id: str, left: str, right: str, links: list[dict]) -> dict:
+        """Replace the links between two specified registers with validated row IDs and explicit basis.
+        Each link has left_row, right_row and basis. Clicking either record resolves both directions.
+        """
+        from .project_registers import ProjectRegisters
+        return ProjectRegisters(memory, project_id).replace_links(left, right, links)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False})
+    def save_project_register(project_id: str, register_id: str, title: str, fields: list[dict], rows: list[dict],
+                              group_by: list[str] | None = None, expected_revision: int = 0) -> dict:
+        """Save a complete register with optimistic revision. Fields have id and label; each row has
+        id, ordered cells and optionally a relative source_path from this project. A save replaces
+        the register's rows atomically. Use revision 0 for a new register. Source files are read-only.
+        """
+        from .project_registers import ProjectRegisters
+        return ProjectRegisters(memory, project_id).save(register_id, title, fields, rows, group_by or [], expected_revision)
 
     @mcp.tool(annotations=read)
     def project_status(project_id: str) -> dict:
@@ -208,6 +272,8 @@ def build_server(workspace: Workspace | None = None):
     register_cad_conversion(mcp,memory)
     from .engineering_tools import register_tools as register_engineering
     register_engineering(mcp,memory)
+    from .yandex_disk import register_tools as register_yandex_disk
+    register_yandex_disk(mcp)
     return mcp
 
 

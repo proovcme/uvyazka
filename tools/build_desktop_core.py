@@ -39,6 +39,8 @@ def freeze(work,output):
         if not path.is_file():raise ValueError('Build the required runtime first: '+str(path))
     # PyInstaller follows explicit snapshot paths, including hidden core modules.
     hidden=['uvyazka.'+p.relative_to(source/'src/uvyazka').with_suffix('').as_posix().replace('/','.') for p in (source/'src/uvyazka').rglob('*.py') if p.name!='__init__.py']
+    # PyWin32 loads this module from its native code when MAPI returns a timestamp.
+    hidden.append('win32timezone')
     datas=[]
     for path in (source/'src/uvyazka').rglob('*'):
         if path.is_file() and path.suffix!='.py':datas.append((str(path),str(Path('uvyazka')/path.parent.relative_to(source/'src/uvyazka'))))

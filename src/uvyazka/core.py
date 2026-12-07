@@ -94,6 +94,9 @@ class Workspace:
         self.registry = self.home / "registry.sqlite3"
         with connection(self.registry) as db:
             db.execute("create table if not exists projects(project_id text primary key,name text not null,location text not null,source_root text not null,created_at text not null)")
+            db.execute("""create table if not exists archived_projects(
+                       project_id text primary key references projects(project_id),
+                       archived_at text not null)""")
 
     @staticmethod
     def valid_id(project_id: str) -> None:
@@ -160,6 +163,8 @@ class Workspace:
             if existing:
                 if project_id is not None and project_id != existing["project_id"]:
                     raise ValueError("Folder already belongs to project " + existing["project_id"])
+                if db.execute("select 1 from archived_projects where project_id=?", (existing["project_id"],)).fetchone():
+                    raise ValueError("Проект в архиве. Восстановите его в разделе «Управление проектами».")
                 return {"project": dict(existing), "reused": True}
             project_id = project_id or "project-" + uuid4().hex[:12]
             self._create_project(db, project_id, name, root)
@@ -167,7 +172,9 @@ class Workspace:
 
     def list_projects(self, *, include_status: bool = True) -> dict:
         with connection(self.registry, readonly=True) as db:
-            rows = [dict(r) for r in db.execute("select * from projects order by created_at,project_id")]
+            rows = [dict(r) for r in db.execute(
+                """select p.* from projects p left join archived_projects a using(project_id)
+                   where a.project_id is null order by p.created_at,p.project_id""")]
         result = []
         for row in rows:
             item = {k: row[k] for k in ("project_id", "name", "location")}
@@ -182,6 +189,34 @@ class Workspace:
                 item.update(status="unavailable", error=str(exc))
             result.append(item)
         return {"projects": result, "default_project": rows[0]["project_id"] if rows else None}
+
+    def project_directory(self) -> dict:
+        with connection(self.registry, readonly=True) as db:
+            rows = db.execute("""select p.project_id as id,p.name,p.location,a.archived_at from projects p
+                                 left join archived_projects a using(project_id)
+                                 order by p.created_at,p.project_id""")
+            return {"projects": [dict(row) for row in rows]}
+
+    def set_projects_archived(self, project_ids, archived: bool) -> dict:
+        if not isinstance(project_ids, list) or not 1 <= len(project_ids) <= 500 or type(archived) is not bool:
+            raise ValueError("Выберите от 1 до 500 проектов и действие")
+        for project_id in project_ids:
+            if not isinstance(project_id, str):
+                raise ValueError("Некорректный идентификатор проекта")
+            self.valid_id(project_id)
+        ids = list(dict.fromkeys(project_ids))
+        with connection(self.registry) as db:
+            db.execute("begin immediate")
+            known = {row[0] for row in db.execute("select project_id from projects")}
+            if not set(ids).issubset(known):
+                raise ValueError("Один из проектов не найден. Обновите список проектов.")
+            if archived:
+                timestamp = now()
+                db.executemany("insert or ignore into archived_projects values (?,?)",
+                               [(project_id, timestamp) for project_id in ids])
+            else:
+                db.executemany("delete from archived_projects where project_id=?", [(project_id,) for project_id in ids])
+        return self.project_directory()
 
     def source_roots(self, project_id: str, *, _db=None) -> dict[str, Path]:
         primary = Path(self.project(project_id)["source_root"])

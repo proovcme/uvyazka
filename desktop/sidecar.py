@@ -12,6 +12,12 @@ from uuid import uuid4
 def main():
     import multiprocessing
     multiprocessing.freeze_support()
+    if sys.argv[1:] == ['--outlook-cache-worker']:
+        from uvyazka.outlook_cache import main as outlook_cache_worker
+        return outlook_cache_worker()
+    if sys.argv[1:] == ['--outlook-mapi-worker']:
+        from uvyazka.outlook_mapi import main as outlook_mapi_worker
+        return outlook_mapi_worker()
     if '--mcp' in sys.argv:
         os.environ.setdefault('PYMUPDF_MESSAGE','fd:2')
         os.environ.setdefault('PYMUPDF_LOG','fd:2')

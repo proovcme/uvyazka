@@ -56,7 +56,7 @@ if __name__ == '__main__':
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Увязка {html.escape(version)} — локальные инструменты</title>
 <style>body{{max-width:760px;margin:48px auto;padding:0 24px;font:17px/1.65 system-ui;color:#19323d;background:#f4f6f8}}a{{color:#23767b}}li{{margin:12px 0;overflow-wrap:anywhere}}code{{overflow-wrap:anywhere}}h1{{line-height:1.2}}</style>
-<a href="../">← Вьювер и симуляция</a><h1>Увязка {html.escape(version)}</h1>
+<a href="../">← 3D-вьювер</a><h1>Увязка {html.escape(version)}</h1>
 <p>Локальные инструменты для Codex, Claude и других клиентов MCP.</p>
 <h2>RVT без Revit</h2><p>Чтение сохранённых данных, видов и определений спецификаций,
 конверсия в IFC. Улучшенный декодер читает кириллицу и явные связи инженерных систем

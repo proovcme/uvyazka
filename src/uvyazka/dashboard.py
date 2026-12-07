@@ -66,6 +66,9 @@ def make_handler(workspace: Workspace):
                 return self.send({"error": "Loopback host required"}, status=403)
             request = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(request.query).items()}
             try:
+                if request.path == '/simulation/' and q.get('mode') == 'schedule':
+                    destination = ('/?project=' + quote(q['project'], safe='') if q.get('project') else '/') + '#schedule'
+                    return self.send('', status=302, extra_headers={'Location':destination})
                 if request.path.startswith(MEETING_PREFIX):
                     from .meeting_http import get as meeting_get
                     return meeting_get(self, meeting_materials, uploads.token, request.path, q)
@@ -105,6 +108,11 @@ def make_handler(workspace: Workspace):
                 static = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/rvt.js": ("rvt.js", "text/javascript"), "/intake.js": ("intake.js", "text/javascript"), "/intake.css": ("intake.css", "text/css"), "/style.css": ("style.css", "text/css")}
                 static['/language.js'] = ('language.js', 'text/javascript')
                 static['/project-shell.css'] = ('project-shell.css', 'text/css')
+                static['/project-history.js'] = ('project-history.js', 'text/javascript')
+                static['/table-controls.js'] = ('table-controls.js', 'text/javascript')
+                static['/project-home.js'] = ('project-home.js', 'text/javascript')
+                static['/project-management.js'] = ('project-management.js', 'text/javascript')
+                static['/project-schedule.js'] = ('project-schedule.js', 'text/javascript')
                 static.update({"/measurements/": ("measurements.html", "text/html"),
                                "/measurements.js": ("measurements.js", "text/javascript"),
                                "/measurement-coordinates.js": ("measurement-coordinates.js", "text/javascript"),
@@ -126,7 +134,12 @@ def make_handler(workspace: Workspace):
                     return self.send((STATIC / name).read_bytes(), mime + "; charset=utf-8")
                 if request.path == "/api/projects":
                     return self.send(workspace.list_projects(include_status=q.get('light') != '1'))
+                if request.path == "/api/project-management":
+                    return self.send(workspace.project_directory())
                 project_id = q.get("project_id", ""); workspace.project(project_id)
+                if request.path.startswith('/api/project-schedules/'):
+                    from .project_schedule import serve_get as schedule_get
+                    return schedule_get(self, workspace, uploads.token, request.path, q)
                 if request.path.startswith("/api/project-registers/"):
                     from .project_registers import ProjectRegisters, XLSX_MIME
                     registers = ProjectRegisters(workspace, project_id)
@@ -146,10 +159,11 @@ def make_handler(workspace: Workspace):
                     except json.JSONDecodeError:
                         raise ValueError("Некорректная группировка или отбор") from None
                     args = (q["register_id"], groups, q.get("q", ""), filters)
+                    sort = dict(sort_by=q.get('sort_by') or None, descending=q.get('descending')=='1')
                     if request.path.endswith("/rows"):
-                        return self.send(registers.view(*args, int(q.get("offset", "0")), int(q.get("limit", "40"))))
+                        return self.send(registers.view(*args, int(q.get("offset", "0")), int(q.get("limit", "40")), **sort))
                     if request.path.endswith("/xlsx"):
-                        title, payload = registers.xlsx(*args, columns, q.get("sources", "1") != "0")
+                        title, payload = registers.xlsx(*args, columns, q.get("sources", "1") != "0", **sort)
                         filename = quote(title + ".xlsx", safe="")
                         return self.send(payload, XLSX_MIME, extra_headers={
                             "Content-Disposition": "attachment; filename=register.xlsx; filename*=UTF-8''" + filename,
@@ -224,6 +238,8 @@ def make_handler(workspace: Workspace):
             structure = request.path.startswith('/api/structure/')
             file_register = request.path in {'/api/file-register/scan','/api/file-register/building-folder','/api/file-register/participants'}
             classification = request.path == '/api/project-registers/file-classification'
+            project_management = request.path == '/api/project-management'
+            schedule_import = request.path == '/api/project-schedules/import'
             specifications = request.path.startswith('/api/specifications/')
             semantic = request.path=='/api/semantic/build'
             model_data = request.path in {'/api/models/read','/api/models/table'}
@@ -233,13 +249,30 @@ def make_handler(workspace: Workspace):
             meetings = request.path.startswith(MEETING_PREFIX)
             review3d = request.path.startswith('/api/review3d/')
             desktop = request.path=='/api/desktop/backup' and getattr(self.server,'desktop_embed',False)
-            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms and not file_register and not equipment and not classification and not meetings:
+            if request.path!='/api/rvt/upload' and not any((measurement, intake_request, catalogue, structure,
+                    specifications, semantic, viewer_workspace, review3d, desktop, model_data, rvt_scene,
+                    norms, file_register, equipment, classification, meetings, project_management, schedule_import)):
                 return self.send({"error": "Use explicit MCP tools for observations"}, status=405)
             origin=self.headers.get('Origin')
             from .desktop_http import ORIGINS
             if (origin and origin!='http://'+self.headers['Host'] and not (desktop and origin in ORIGINS)) or not hmac.compare_digest(self.headers.get('X-Uvyazka-Token',''),uploads.token):
                 return self.send({'error':'Open the local dashboard before writing'},status=403)
             try:
+                if schedule_import:
+                    from .project_schedule import serve_post as schedule_post
+                    query = {key: values[0] for key, values in parse_qs(request.query).items()}
+                    return schedule_post(self, workspace, query)
+                if project_management:
+                    if self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type','').split(';')[0] != 'application/json':
+                        raise ValueError('Ожидается JSON-запрос')
+                    length = int(self.headers.get('Content-Length', 0))
+                    if not 2 <= length <= 40000:
+                        raise ValueError('Некорректный объём запроса')
+                    self.connection.settimeout(30)
+                    payload = json.loads(self.rfile.read(length))
+                    if not isinstance(payload, dict) or set(payload) != {'project_ids', 'archived'}:
+                        raise ValueError('Укажите проекты и действие')
+                    return self.send(workspace.set_projects_archived(**payload))
                 if meetings:
                     from .meeting_http import post as meeting_post
                     query = {key: values[0] for key, values in parse_qs(request.query).items()}

@@ -165,7 +165,7 @@ class ProjectRegisters:
             db.executemany("insert into project_register_rows values (?,?,?,?,?,?)", prepared)
         return {"id": register_id, "revision": revision, "row_count": len(prepared)}
 
-    def _selection(self, register_id, group_by, query, filters, row_id=None):
+    def _selection(self, register_id, group_by, query, filters, row_id=None, *, sort_by=None, descending=False):
         self.workspace.valid_id(register_id)
         if not isinstance(query, str) or len(query) > 250:
             raise ValueError("Поисковый запрос слишком длинный")
@@ -182,6 +182,8 @@ class ProjectRegisters:
             card.update(fields=fields, default_grouping=default_grouping)
             grouping = default_grouping if group_by is None else _clean_group(group_by, fields)
             columns = {field["id"]: index for index, field in enumerate(fields)}
+            if sort_by is not None and (not isinstance(sort_by, str) or sort_by not in columns):
+                raise ValueError("Выберите поле сортировки из реестра")
             if not isinstance(filters, dict) or any(
                 key not in columns or not isinstance(value, str) or len(value) > 250 for key, value in filters.items()
             ):
@@ -215,14 +217,22 @@ class ProjectRegisters:
                                  "doc_id": record["doc_id"] if current else None, "sha256": record["sha256"],
                                  "extension": record["extension"], "sources": sources,
                                  "source_changed": bool(record["doc_id"] and not current)})
-        if group_columns:
-            selected.sort(key=lambda row: tuple(_sort_key(row["cells"][column]) for column in group_columns))
+        order = list(grouping)
+        if sort_by is not None and sort_by not in order:
+            order.append(sort_by)
+        for key in reversed(order):
+            index = columns[key]
+            known = [row for row in selected if row['cells'][index] not in (None, '')]
+            unknown = [row for row in selected if row['cells'][index] in (None, '')]
+            selected = sorted(known, key=lambda row: _sort_key(row['cells'][index]),
+                              reverse=key==sort_by and descending) + unknown
         return card, grouping, group_columns, selected
 
-    def view(self, register_id, group_by=None, query="", filters=None, offset=0, limit=40):
+    def view(self, register_id, group_by=None, query="", filters=None, offset=0, limit=40, *, sort_by=None, descending=False):
         if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= 100:
             raise ValueError("Некорректные границы страницы реестра")
-        card, grouping, columns, selected = self._selection(register_id, group_by, query, filters or {})
+        card, grouping, columns, selected = self._selection(register_id, group_by, query, filters or {},
+                                                            sort_by=sort_by, descending=descending)
         counts = Counter()
         for row in selected:
             key = tuple(_group_key(row["cells"][i]) for i in columns)
@@ -271,8 +281,16 @@ class ProjectRegisters:
         if not rows:
             raise ValueError("Запись не найдена")
         links = []
+        plan = None
         with connection(self.db_path, readonly=True) as db:
-            if db.execute("select 1 from sqlite_master where name='project_register_links'").fetchone():
+            tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+            plan_ids = {row[0] for row in db.execute('select register_id from microsoft_project_sources')} \
+                if 'microsoft_project_sources' in tables else set()
+            if register_id in plan_ids:
+                plan = db.execute("""select count(*) from project_register_rows where register_id=? and position <
+                    (select position from project_register_rows where register_id=? and row_id=?)""",
+                                  (register_id, register_id, row_id)).fetchone()[0]
+            if 'project_register_links' in tables:
                 linked = db.execute("""
                     select v.id,v.title,v.fields,r.row_id,r.cells,e.basis
                     from (
@@ -286,10 +304,14 @@ class ProjectRegisters:
                     """, (register_id,row_id,register_id,row_id))
                 for item in linked:
                     values = dict(zip(_field_keys(json.loads(item["fields"])), json.loads(item["cells"])))
-                    name = next((values.get(key) for key in ("name","object","subject","file") if values.get(key)), item["row_id"])
-                    links.append({"register_id":item["id"], "register_title":item["title"],
-                                  "row_id":item["row_id"], "name":name, "basis":item["basis"]})
-        return {"register":card, "row":rows[0], "related":links}
+                    name = next((values.get(key) for key in ("name","object","subject","file","package") if values.get(key)), item["row_id"])
+                    link = {"register_id":item["id"], "register_title":item["title"],
+                            "row_id":item["row_id"], "name":name, "basis":item["basis"]}
+                    if item['id'] in plan_ids:
+                        link['schedule'] = {key:values.get(key) for key in
+                                            ('wbs','start','finish','kind','stage','design_stage','work_stage','coordination_status')}
+                    links.append(link)
+        return {"register":card, "row":rows[0], "related":links, "plan_task_position":plan}
 
     def evidence(self, register_id, row_id, source_index):
         record = self.record(register_id, row_id)
@@ -317,13 +339,14 @@ class ProjectRegisters:
         return self.workspace.read_evidence(self.project_id,doc["doc_id"],block[0],sha256=doc["sha256"],
                                             parser_revision=doc["parser_revision"])
 
-    def xlsx(self, register_id, group_by=None, query="", filters=None, visible=None, include_sources=True):
+    def xlsx(self, register_id, group_by=None, query="", filters=None, visible=None, include_sources=True, *, sort_by=None, descending=False):
         from openpyxl import Workbook
         from openpyxl.cell import WriteOnlyCell
         from openpyxl.styles import Alignment, Font, PatternFill
         from openpyxl.utils import get_column_letter
 
-        card, grouping, columns, rows = self._selection(register_id, group_by, query, filters or {})
+        card, grouping, columns, rows = self._selection(register_id, group_by, query, filters or {},
+                                                        sort_by=sort_by, descending=descending)
         fields = card["fields"]
         if visible is not None:
             _clean_group(visible, fields)

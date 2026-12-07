@@ -11,8 +11,32 @@
   const number = new Intl.NumberFormat('ru-RU');
   const pageSize = 40;
   const asText = value => typeof value === 'boolean' ? value ? 'Да' : 'Нет' : value ?? '';
+  const viewerFormats = new Set(['.rvt','.ifc','.nwd','.nwc']);
+  const taskDate = value => {
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? '');
+    return iso ? `${iso[3]}.${iso[2]}.${iso[1]}` : value || '—';
+  };
 
-  async function mount(host, project) {
+  function linkedSchedule(links, project) {
+    const groups = new Map();
+    for (const link of links) {
+      if (!groups.has(link.register_id)) groups.set(link.register_id, []);
+      groups.get(link.register_id).push(link);
+    }
+    return `<section class="project-linked-schedule"><h3>Сроки по графикам</h3>${[...groups].map(([plan, entries], index) => {
+      return `<details${index===0?' open':''}><summary>${esc(entries[0].register_title)} <small>${number.format(entries.length)}</small></summary>
+        <div class="project-linked-schedule-table" tabindex="0" role="region" aria-label="Сроки задач">
+        <table><thead><tr><th scope="col">Задача</th><th scope="col">Стадия / вид работ</th><th scope="col">Начало</th><th scope="col">Окончание</th></tr></thead>
+        <tbody>${entries.map(({schedule, row_id, name})=>{
+          const href = '/?' + new URLSearchParams({project,register:plan,plan,record:row_id}) + '#registers';
+          const category = [...new Set([schedule.design_stage,schedule.work_stage].filter(Boolean))].join(' · ');
+          return `<tr><th scope="row"><a href="${esc(href)}">${esc(name)}</a>${schedule.wbs ? `<small>${esc(schedule.wbs)}</small>` : ''}</th>
+            <td>${esc(category||'—')}</td><td>${esc(taskDate(schedule.start))}</td><td>${esc(taskDate(schedule.finish))}</td></tr>`;
+        }).join('')}</tbody></table></div></details>`;
+    }).join('')}</section>`;
+  }
+
+  async function mount(host, project, {registers: available, initialRegister} = {}) {
     const root = document.createElement('section');
     root.className = 'panel project-registers';
     root.innerHTML = `
@@ -29,13 +53,15 @@
         <div class="project-register-settings-grid">
           <section aria-label="Колонки"><h3>Колонки</h3><div data-visible></div></section>
           <section aria-label="Группировка"><h3>Группировка</h3><div data-groups></div></section>
-          <section aria-label="Фильтры"><h3>Фильтры</h3><div data-filters></div></section>
         </div>
       </details>
+      <details class="project-register-settings" data-filter-panel><summary>Фильтры <small data-filter-count></small></summary><div data-filters></div></details>
       <p class="project-register-status" data-status role="status">Загружаем реестры…</p>
       <div data-table></div><div class="project-register-page" data-pagination></div>
       <dialog class="project-register-dialog" data-dialog aria-labelledby="project-register-dialog-title">
-        <header><h2 id="project-register-dialog-title"></h2><button type="button" data-close>Закрыть</button></header>
+        <header><h2 id="project-register-dialog-title"></h2>
+        <div class="project-register-dialog-actions"><button type="button" data-history-step="back" aria-label="Назад" title="Назад">←</button>
+        <button type="button" data-history-step="forward" aria-label="Вперёд" title="Вперёд">→</button><button type="button" data-close>Закрыть</button></div></header>
         <div data-dialog-body></div>
       </dialog>`;
     host.replaceChildren(root);
@@ -45,6 +71,7 @@
     const status = find('status');
     const queryInput = find('query');
     let active = '', fields = [], groups = [], visible = [], filters = [], query = '', offset = 0;
+    let sortBy = '', descending = false;
     let seq = 0, page = null, applied = {};
     const savedKey = () => `uvyazka-register:${project}:${active}`;
     const filterMap = () => Object.fromEntries(filters.filter(row => row.key && row.value.trim()).map(row => [row.key,row.value]));
@@ -55,6 +82,13 @@
       const available = fields.map(field=>field.id);
       return [...new Set([...keys,...important.filter(key=>available.includes(key)),
         ...available.filter(key=>!auxiliary.has(key))])];
+    }
+
+    function modelViewerLink(row) {
+      if (!row.doc_id || row.source_changed || !viewerFormats.has(row.extension?.toLowerCase())) return '';
+      const query = new URLSearchParams({project,source_model:row.doc_id,model_record:row.id});
+      if(row.sha256)query.set('source_sha256',row.sha256);
+      return '/simulation/?'+query;
     }
 
     function url(path, args = {}) {
@@ -70,7 +104,7 @@
 
     function persist() {
       if (!active || !fields.length) return;
-      try { localStorage.setItem(savedKey(), JSON.stringify({groups,visible,filters})); }
+      try { localStorage.setItem(savedKey(), JSON.stringify({groups,visible,filters,sortBy,descending})); }
       catch { /* The register remains usable without local storage. */ }
     }
 
@@ -105,8 +139,8 @@
       find('settings-count').textContent = [
         groups.length ? groups.map(label).join(' → ') : 'Без группировки',
         `${visible.length} колонок`,
-        Object.keys(filterMap()).length ? `фильтров: ${Object.keys(filterMap()).length}` : '',
       ].filter(Boolean).join(' · ');
+      find('filter-count').textContent = Object.keys(filterMap()).length || '';
     }
 
     function render() {
@@ -134,22 +168,27 @@
         }).join('');
         previous = values;
         return headers + '<tr>' + ordered.map((column,i) => {
-          const value = asText(row.cells[column]);
+          const value = active==='contract-totals'&&fields[column].id==='amount'&&typeof row.cells[column]==='number'
+            ? new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(row.cells[column]) : asText(row.cells[column]);
           const content = value === '' ? '—' : esc(value);
+          const viewer = active==='bim-models'&&i===linkIndex ? modelViewerLink(row) : '';
           return i === linkIndex
-            ? `<td><button class="project-register-row" type="button" data-row="${index}" title="${esc(value)}">${content}</button></td>`
+            ? `<td><button class="project-register-row" type="button" data-row="${index}" title="${esc(value)}">${content}</button>${viewer?`<a class="project-register-open" href="${esc(viewer)}">Открыть в 3D</a>`:''}</td>`
             : `<td title="${esc(value)}">${content}</td>`;
         }).join('') + '</tr>';
       }).join('');
-      table.innerHTML = `<div class="table-wrap project-register-table"><table aria-label="${esc(page.register.title)}">
-        <thead><tr>${ordered.map(i=>`<th scope="col">${esc(fields[i].label)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+      table.innerHTML = `<div class="table-wrap project-register-table"><table data-server-table aria-label="${esc(page.register.title)}">
+        <thead><tr>${ordered.map(i=>{
+          const field = fields[i], sorted = field.id===sortBy;
+          return `<th scope="col"${sorted?` aria-sort="${descending?'descending':'ascending'}"`:''}><button type="button" class="project-table-sort" data-sort-column="${esc(field.id)}">${esc(field.label)} <span aria-hidden="true">${sorted?(descending?'↓':'↑'):'↕'}</span></button></th>`;
+        }).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
       pager.innerHTML = `<span>${number.format(offset+1)}–${number.format(offset+page.rows.length)} из ${number.format(page.total)}</span>
         <button type="button" data-page="-1" ${offset?'':'disabled'}>Назад</button>
         <button type="button" data-page="1" ${page.next_offset===null?'disabled':''}>Далее</button>`;
     }
 
     function argumentsForView() {
-      return {register_id:active,q:query,group_by:JSON.stringify(groups),filters:JSON.stringify(filterMap())};
+      return {register_id:active,q:query,group_by:JSON.stringify(groups),filters:JSON.stringify(filterMap()),sort_by:sortBy,descending:descending?'1':'0'};
     }
 
     async function load(useDefault=false) {
@@ -174,8 +213,10 @@
           visible = keep(stored.visible);
           if (!visible.length) visible = defaultColumns(groups);
           filters = Array.isArray(stored.filters) ? stored.filters.filter(row=>keys.has(row.key)&&typeof row.value==='string') : [];
+          sortBy = keys.has(stored.sortBy) ? stored.sortBy : '';
+          descending = stored.descending===true;
           controls();
-          if (JSON.stringify(groups) !== JSON.stringify(data.group_by) || Object.keys(filterMap()).length) {
+          if (sortBy || JSON.stringify(groups) !== JSON.stringify(data.group_by) || Object.keys(filterMap()).length) {
             return await load();
           }
         }
@@ -206,7 +247,7 @@
 
     const classificationAction = '<button type="button" data-edit-classification>Изменить привязку и класс</button>';
 
-    async function showRecord(id, saved=false) {
+    async function showRecord(id, saved=false, push=false) {
       const register = active;
       let picked;
       try { picked=await request('record',{register_id:register,row_id:id}); }
@@ -218,28 +259,48 @@
         `<dt>${esc(sourceNames[key]||key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
         ${source.path ? `<button type="button" data-evidence="${index}" data-record="${esc(id)}">Читать фрагмент</button>
         <pre data-fragment="${index}" hidden></pre>` : ''}`).join('');
+      const sourcePage = row.sources.find(source=>source.path===row.source_path&&Number.isInteger(source.page))?.page;
       const pdf = row.doc_id&&row.sha256&&row.extension==='.pdf'
-        ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:row.doc_id,sha256:row.sha256}) : '';
-      const related = picked.related.map(link=>{
-        const href = '/?' + new URLSearchParams({project,register:link.register_id,record:link.row_id}) + '#registers';
-        return `<li><a href="${esc(href)}">${esc(link.name)}</a><small>${esc(link.register_title)} · ${esc(link.basis)}</small></li>`;
-      }).join('');
+        ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:row.doc_id,sha256:row.sha256}) + (sourcePage?'#page='+sourcePage:'') : '';
+      const showDates = ['objects','packages'].includes(register);
+      const dated = showDates ? picked.related.filter(link=>link.schedule) : [];
+      const byRegister = new Map();
+      for (const link of picked.related.filter(link=>!showDates||!link.schedule)) {
+        const params = new URLSearchParams({project,register:link.register_id,record:link.row_id});
+        if(link.schedule)params.set('plan',link.register_id);
+        const href = '/?' + params + '#registers';
+        if(!byRegister.has(link.register_title))byRegister.set(link.register_title,[]);
+        byRegister.get(link.register_title).push(`<li><a href="${esc(href)}">${esc(link.name)}</a><small>${esc(link.basis)}</small></li>`);
+      }
+      const related = [...byRegister].map(([title,items])=>`<details class="project-linked-register"${items.length<=5?' open':''}>
+        <summary>${esc(title)} <small>${number.format(items.length)}</small></summary><ul class="project-register-related">${items.join('')}</ul></details>`).join('');
       const current = new URL(location.href);
       current.searchParams.set('record',id);
-      history.replaceState(null,'',current);
-      dialog.querySelector('h2').textContent = 'Карточка записи';
+      if(push&&current.href!==location.href)history.pushState({uvyazkaRecord:id},'',current);
+      else history.replaceState(history.state,'',current);
+      dialog.querySelector('h2').textContent = register==='objects' ? row.cells[fields.findIndex(field=>field.id==='object')] || 'Карточка объекта' : 'Карточка записи';
       const fieldIds = new Set(fields.map(field=>field.id));
       const review = ['file_id','review','basis','stage','object','document_kind'].every(field=>fieldIds.has(field));
       const editable = fieldIds.has('document_kind') && (register==='documents' || review);
+      const viewer = register==='bim-models' ? modelViewerLink(row) : '';
+      const planTask = picked.plan_task_position;
+      const taskLinks = planTask==null ? '' : `<div class="project-register-record-actions">
+        <a href="/?${esc(new URLSearchParams({project,plan:register,task:id,task_position:planTask}))}#schedule">Показать задачу в графике →</a>
+        <a href="/api/project-schedules/source?${esc(new URLSearchParams({project_id:project,register_id:register}))}">Скачать исходный график</a></div>`;
       find('dialog-body').innerHTML = `
         ${saved ? '<p class="project-classification-feedback" role="status">Изменения сохранены.</p>' : ''}
+        ${taskLinks}
+        ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
+          : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
         ${editable ? `<div data-classification>${classificationAction}<p data-classification-open-error role="alert" hidden></p></div>` : ''}
+        ${dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
         <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
-        ${related ? '<h3>Связанные записи</h3><ul class="project-register-related">'+related+'</ul>' : ''}
+        ${related ? '<h3>Связанные записи</h3>'+related : ''}
         ${attachments ? '<h3>Источники</h3>' + attachments : ''}
         ${row.source_changed ? '<p>Зарегистрированный файл отличается от версии в реестре.</p>' : ''}
-        ${pdf ? `<a href="${esc(pdf)}" target="_blank" rel="noopener">Открыть PDF</a>` : ''}`;
+        ${pdf ? `<a href="${esc(pdf)}" target="_blank" rel="noopener">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a>` : ''}`;
       if (!dialog.open) dialog.showModal();
+      document.dispatchEvent(new Event('uvyazka-history-refresh'));
       if (saved) find('edit-classification')?.focus();
     }
 
@@ -458,6 +519,14 @@
     root.addEventListener('click',event=>{
       const button=event.target.closest('button');
       if (!button || button.disabled) return;
+      if(button.dataset.sortColumn){
+        descending = sortBy===button.dataset.sortColumn ? !descending : false;
+        sortBy = button.dataset.sortColumn;
+        offset=0;
+        persist();
+        void load();
+        return;
+      }
       if (button.dataset.move || button.dataset.remove) {
         const kind=button.dataset.move || button.dataset.remove;
         const items=kind==='visible'?visible:groups, index=Number(button.dataset.index);
@@ -473,7 +542,7 @@
       else if (button.dataset.page) {offset=Math.max(0,offset+Number(button.dataset.page)*pageSize);void load();}
       else if (button.dataset.row!==undefined) {
         const row = page?.rows[Number(button.dataset.row)];
-        if (row) void showRecord(row.id);
+        if (row) void showRecord(row.id,false,true);
       }
       else if (button.hasAttribute('data-export')) exportDialog();
       else if (button.hasAttribute('data-export-download')) void download(button);
@@ -486,11 +555,15 @@
     });
     dialog.addEventListener('close',()=>{
       const current = new URL(location.href);
+      if(history.state?.uvyazkaRecord===current.searchParams.get('record')){
+        history.back();
+        return;
+      }
       current.searchParams.delete('record');
       history.replaceState(null,'',current);
     });
     try {
-      const {registers} = await request('list');
+      const registers = available ?? (await request('list')).registers;
       if (!root.isConnected) return;
       if (!registers.length) {
         status.textContent = 'В проекте ещё нет реестров.';
@@ -502,7 +575,7 @@
       catalog.disabled = false;
       const parameters = new URLSearchParams(location.search);
       const desired = parameters.get('register');
-      catalog.value = registers.some(register=>register.id===desired) ? desired : registers[0].id;
+      catalog.value = initialRegister || (registers.some(register=>register.id===desired) ? desired : registers[0].id);
       await select(catalog.value,catalog.value===desired ? parameters.get('record') : null);
     } catch (error) {
       status.textContent = error.message;

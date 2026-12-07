@@ -34,6 +34,7 @@ SOURCE_LABELS = {
     "textbox": "Текстовое поле", "note": "Примечание",
     "sender": "Отправитель письма", "received_at": "Получено", "subject": "Тема письма",
     "message_id": "Internet Message-ID", "attachment": "Вложение",
+    "outlook_reference": "Ссылка на письмо Outlook",
 }
 
 
@@ -70,6 +71,40 @@ def _group_key(value):
     if type(value) in {int, float}:
         return ("number", value)
     return (type(value).__name__, value)
+
+
+def validate_register_row(row_id, cells, source_path, sources, field_count):
+    if not isinstance(row_id, str) or not row_id.strip() or len(row_id) > 180:
+        raise ValueError("У каждой строки должен быть уникальный идентификатор")
+    if not isinstance(cells, list) or len(cells) != field_count:
+        raise ValueError(f"Строка {row_id} не соответствует полям реестра")
+    for value in cells:
+        if (type(value) not in {str, int, float, bool, type(None)}
+                or isinstance(value, str) and len(value) > 32767
+                or type(value) is float and not math.isfinite(value)):
+            raise ValueError(f"Некорректное значение в строке {row_id}")
+    if source_path is not None and (not isinstance(source_path, str) or len(source_path) > 1800):
+        raise ValueError("Некорректный путь к источнику строки")
+    if not isinstance(sources, list) or len(sources) > 20 or any(
+        not isinstance(item, dict) or set(item) - SOURCE_LABELS.keys() or any(
+            type(value) not in {str, int, type(None)} or isinstance(value, str) and len(value) > 1800
+            for value in item.values()) for item in sources
+    ):
+        raise ValueError(f"Некорректные метаданные источника в строке {row_id}")
+
+
+def upsert_register_row(db, register_id, row_id, cells, source_path, sources):
+    previous = db.execute("select position from project_register_rows where register_id=? and row_id=?",
+                          (register_id, row_id)).fetchone()
+    position = previous[0] if previous else db.execute(
+        "select coalesce(max(position)+1,0) from project_register_rows where register_id=?", (register_id,)
+    ).fetchone()[0]
+    db.execute("""insert into project_register_rows values(?,?,?,?,?,?)
+                  on conflict(register_id,row_id) do update set
+                  cells=excluded.cells,source_path=excluded.source_path,sources=excluded.sources""",
+               (register_id, row_id, position, encode(cells), source_path, encode(sources)))
+    db.execute("update project_registers set updated_at=?,revision=revision+1,row_count=row_count+? where id=?",
+               (now(), int(previous is None), register_id))
 
 
 class ProjectRegisters:
@@ -109,23 +144,9 @@ class ProjectRegisters:
             if not isinstance(row, dict):
                 raise ValueError("Строки реестра должны быть объектами")
             row_id, cells, source, sources = row.get("id"), row.get("cells"), row.get("source_path"), row.get("sources", [])
-            if not isinstance(row_id, str) or not row_id.strip() or len(row_id) > 180 or row_id in seen:
+            validate_register_row(row_id, cells, source, sources, len(fields))
+            if row_id in seen:
                 raise ValueError("У каждой строки должен быть уникальный идентификатор")
-            if not isinstance(cells, list) or len(cells) != len(fields):
-                raise ValueError(f"Строка {row_id} не соответствует полям реестра")
-            for value in cells:
-                if (type(value) not in {str, int, float, bool, type(None)}
-                        or isinstance(value, str) and len(value) > 32767
-                        or type(value) is float and not math.isfinite(value)):
-                    raise ValueError(f"Некорректное значение в строке {row_id}")
-            if source is not None and (not isinstance(source, str) or len(source) > 1800):
-                raise ValueError("Некорректный путь к источнику строки")
-            if not isinstance(sources, list) or len(sources) > 20 or any(
-                not isinstance(item, dict) or set(item) - SOURCE_LABELS.keys() or any(
-                    type(value) not in {str, int, type(None)} or isinstance(value, str) and len(value) > 1800
-                    for value in item.values()) for item in sources
-            ):
-                raise ValueError(f"Некорректные метаданные источника в строке {row_id}")
             seen.add(row_id)
             prepared.append((register_id, row_id, position, encode(cells), source, encode(sources)))
         with connection(self.db_path) as db:

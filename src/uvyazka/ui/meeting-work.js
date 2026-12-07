@@ -1,0 +1,284 @@
+(() => {
+  const statuses = {open:'В работе', waiting:'Ждём ответ', review:'На проверке', paused:'На паузе', agreed:'Согласовано', done:'Выполнено'};
+  const groups = {open:'Открытые', overdue:'Просрочено', agenda:'К совещанию', proposals:'На подтверждение', closed:'Закрытые'};
+  const fields = {name:'Поручение', topic:'Тема', owner:'Ответственный', due:'Срок', status:'Статус', next_action:'Следующее действие', agenda:'К совещанию'};
+  const closed = task => ['agreed', 'done'].includes(task.status);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+  const display = (key, value) => (key === 'status' ? statuses[value] : key === 'agenda' ? (value ? 'Да' : 'Нет') : value) || '—';
+  const localDate = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+
+  async function mount(target, project) {
+    const root = document.createElement('section');
+    root.className = 'meeting-work';
+    target.replaceChildren(root);
+    root.innerHTML = `<div class="meeting-command"><div class="meeting-links"></div><div class="meeting-controls">
+      <button type="button" data-action="new">Новое дело</button><button type="button" data-action="material" class="meeting-primary">Добавить материал</button>
+      </div></div><div role="status" class="meeting-feedback"></div><div class="meeting-jobs"></div>
+      <div class="meeting-board"><nav class="meeting-filters" aria-label="Отбор поручений"></nav>
+      <div class="meeting-query"><label>Поиск <input type="search" placeholder="Поручение или тема"></label>
+      <label>Ответственный <select aria-label="Ответственный"></select></label></div>
+      <div class="meeting-rows"><p class="meeting-empty">Загружаем дела…</p></div></div>
+      <dialog class="meeting-dialog" aria-labelledby="meeting-dialog-title"></dialog>`;
+    const find = selector => root.querySelector(selector);
+    const dialog = find('dialog');
+    const filters = find('.meeting-filters');
+    const search = find('input[type="search"]');
+    const owner = find('.meeting-query select');
+    const day = new Date(), today = localDate(day);
+    day.setDate(day.getDate() + 7);
+    const agendaLimit = localDate(day);
+    let active = 'open', snapshot, runtime, timer, handoff, pendingImport;
+
+    function path(route, params = {}) {
+      return route + '?' + new URLSearchParams({project_id:project, ...params});
+    }
+    async function request(url, options) {
+      const response = await fetch(url, options);
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || 'Операцию не удалось завершить.');
+      return data;
+    }
+    function write(action, data) {
+      return request(path('/api/meetings/' + action), {method:'POST', headers:{'Content-Type':'application/json','X-Uvyazka-Token':runtime.write_token}, body:JSON.stringify(data)});
+    }
+    const registerUrl = (register, record) => '/?' + new URLSearchParams({project, register, ...(record ? {record} : {})}) + '#registers';
+    function sourceLinks(anchor) {
+      if (!anchor) return '';
+      const locator = anchor.locator;
+      const label = locator.sheet ? `${locator.sheet}, строка ${locator.row}` : locator.pdf_page ? `Страница ${locator.pdf_page}` : `Фрагмент ${anchor.block}`;
+      const payload = {doc_id:anchor.doc_id, sha256:anchor.sha256, parser_revision:anchor.parser, page_number:anchor.block};
+      return `<button type="button" class="meeting-link" data-source="${escape(JSON.stringify(payload))}">${escape(label)}</button>
+        <a href="${escape(registerUrl('protocols', anchor.protocol_id))}">Карточка протокола</a>`;
+    }
+    function matchingTasks(tasks, selection) {
+      if (selection === 'closed') return tasks.filter(closed);
+      const open = tasks.filter(task => !closed(task));
+      if (selection === 'overdue') return open.filter(task => task.status !== 'paused' && task.due && task.due < today);
+      if (selection === 'agenda') return open.filter(task => task.agenda || task.status === 'waiting' ||
+        (task.status !== 'paused' && task.due && task.due <= agendaLimit));
+      return open;
+    }
+    function taskRow(task) {
+      const overdue = task.due && task.due < today && !closed(task) && task.status !== 'paused';
+      return `<article class="meeting-row"><div class="meeting-subject">
+        <button type="button" class="meeting-title" data-edit="${escape(task.id)}">${escape(task.name)}</button>
+        ${task.topic ? `<small>${escape(task.topic)}</small>` : ''}
+        ${task.next_action ? `<p>${escape(task.next_action)}</p>` : ''}</div>
+        <div class="meeting-owner">${escape(task.owner || 'Без ответственного')}</div>
+        <div class="meeting-due ${overdue ? 'meeting-late' : ''}">${escape(task.due || 'Без срока')}${overdue ? '<small>Просрочено</small>' : ''}</div>
+        <div class="meeting-state"><span>${escape(statuses[task.status])}</span>
+        <button type="button" class="meeting-link" data-history="${escape(task.id)}">История</button></div></article>`;
+    }
+    function proposedRow(proposal) {
+      const {after, before, source, id} = proposal;
+      const changes = ['status','owner','due','topic','agenda'].filter(key => before && before[key] !== after[key]);
+      const summary = before ? changes.map(key => `${fields[key]}: ${display(key,before[key])} → ${display(key,after[key])}`).join(' · ') :
+        [after.owner || 'Без ответственного', after.due || 'Без срока', statuses[after.status]].join(' · ');
+      return `<article class="meeting-proposal"><div class="meeting-subject"><small>${before ? 'Изменение' : 'Новое поручение'}${after.topic ? ' · ' + escape(after.topic) : ''}</small>
+        <h2>${escape(after.name)}</h2>${summary ? `<p>${escape(summary)}</p>` : ''}
+        ${after.next_action ? `<p>${escape(after.next_action)}</p>` : ''}
+        ${proposal.reason ? `<p class="meeting-reason">${escape(proposal.reason)}</p>` : ''}
+        <div class="meeting-source">${sourceLinks(source)}</div></div><div class="meeting-decisions">
+        <button type="button" data-accept="${id}" class="meeting-primary">Подтвердить</button>
+        <button type="button" data-amend="${id}">Уточнить</button>
+        <button type="button" class="meeting-link" data-dismiss="${id}">Отклонить</button></div></article>`;
+    }
+    function paint() {
+      if (!snapshot) return;
+      const {tasks, proposals, protocol_count:count, imports} = snapshot;
+      find('.meeting-links').innerHTML = `<a href="${escape(registerUrl('protocols'))}">Протоколы · ${count}</a>${tasks.length ? ` <a href="${escape(registerUrl('meeting-actions'))}">Реестр дел</a>` : ''}`;
+      filters.innerHTML = Object.entries(groups).map(([key,label]) => {
+        const total = key === 'proposals' ? proposals.length : matchingTasks(tasks,key).length;
+        return `<button type="button" data-filter="${key}" aria-pressed="${active === key}">${label} <span>${total}</span></button>`;
+      }).join('');
+      const selectedOwner = owner.value;
+      const names = [...new Set([...tasks.map(task => task.owner), ...proposals.map(proposal => proposal.after.owner)].filter(Boolean))].sort((a,b) => a.localeCompare(b,'ru'));
+      owner.innerHTML = '<option value="">Все</option><option value="unassigned">Без ответственного</option>' +
+        names.map(name => `<option value="owner:${escape(name)}">${escape(name)}</option>`).join('');
+      owner.value = [...owner.options].some(option => option.value === selectedOwner) ? selectedOwner : '';
+      const words = search.value.toLowerCase().trim().split(/\s+/);
+      const visible = task => (!owner.value || owner.value === (task.owner ? 'owner:' + task.owner : 'unassigned')) &&
+        words.every(word => [task.name,task.topic,task.next_action].join(' ').toLowerCase().includes(word));
+      const html = active === 'proposals' ? proposals.filter(proposal => visible(proposal.after)).map(proposedRow) :
+        matchingTasks(tasks,active).filter(visible).sort((a,b) => (a.due || '9999').localeCompare(b.due || '9999')).map(taskRow);
+      find('.meeting-rows').innerHTML = html.join('') || `<p class="meeting-empty">${proposals.length && active === 'open' && !tasks.length ?
+        'Подтвердите предложения, чтобы добавить первые поручения.' : search.value || owner.value ? 'По этому отбору дел нет.' :
+        active === 'open' ? 'Пока нет открытых поручений. Добавьте протокол или создайте дело.' : 'В этом списке пока ничего нет.'}</p>`;
+      find('.meeting-jobs').innerHTML = imports.filter(job => job.state !== 'ready').map(job =>
+        `<div class="meeting-job"><span><strong>${escape(job.name)}</strong> · ${job.state === 'failed' ? escape(job.error) : job.state === 'queued' ? 'В очереди' : 'Распознаётся'}</span>
+        <button type="button" data-retry="${job.id}">${job.state === 'failed' ? 'Повторить' : 'Продолжить'}</button></div>`).join('');
+    }
+    async function refresh() {
+      clearTimeout(timer);
+      const data = await request(path('/api/meetings/work'));
+      if (!root.isConnected) return;
+      const completed = data.imports.find(job => job.state === 'ready' && (job.id === pendingImport ||
+        snapshot?.imports.some(previous => previous.id === job.id && previous.state !== 'ready')));
+      if (!snapshot && !data.tasks.length && data.proposals.length) active = 'proposals';
+      snapshot = data;
+      paint();
+      if (completed) {
+        if (completed.id === pendingImport) pendingImport = null;
+        offerHandoff(completed.result, 'Расшифровка добавлена в реестр «Протоколы».');
+      }
+      if (data.imports.some(job => ['queued','running'].includes(job.state))) timer = setTimeout(() => refresh().catch(error => feedback(error.message, true)), 3500);
+    }
+    function feedback(message, error = false) {
+      const box = find('.meeting-feedback');
+      box.textContent = message;
+      box.classList.toggle('meeting-error', error);
+    }
+    function offerHandoff(result, message) {
+      feedback(message);
+      if (!result?.doc_id || result.index_status !== 'text_indexed') return;
+      handoff = `Разбери материал совещания в Увязке. Проект ${project}, запись реестра «Протоколы» ${result.id}, документ ${result.doc_id}, SHA-256 ${result.sha256}. Прочитай источник, сверяй поручения с list_meeting_work. Через propose_meeting_action сохрани только новые поручения или изменения текущих дел. Укажи точный блок и не дополняй отсутствующие сроки или ответственных догадками. Предложения оставь на подтверждение.`;
+      const link = document.createElement('a');
+      link.href = registerUrl('protocols',result.id);
+      link.textContent = 'Открыть в реестре';
+      link.className = 'meeting-inline-link';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'meeting-link';
+      copy.dataset.action = 'handoff';
+      copy.textContent = 'Скопировать задание для ИИ';
+      find('.meeting-feedback').append(link, copy);
+    }
+    function openDialog(title, body) {
+      dialog.innerHTML = `<header><h2 id="meeting-dialog-title">${escape(title)}</h2><button type="button" class="meeting-link" data-close>Закрыть</button></header>${body}`;
+      if (!dialog.open) dialog.showModal();
+    }
+    function formHandler(form, run) {
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        const error = form.querySelector('[role="alert"]');
+        button.disabled = true;
+        error.textContent = '';
+        try { await run(new FormData(form)); }
+        catch (cause) { error.textContent = cause.message; }
+        finally { button.disabled = false; }
+      });
+    }
+    function taskForm(task = {}, proposal) {
+      openDialog(proposal ? 'Уточнить предложение' : task.id ? 'Изменить дело' : 'Новое дело', `<form class="meeting-form">
+        <label>Поручение<input name="name" required maxlength="300" value="${escape(task.name)}"></label>
+        <label>Следующее действие<textarea name="next_action" maxlength="4000" rows="3">${escape(task.next_action)}</textarea></label>
+        <div class="meeting-grid"><label>Ответственный<input name="owner" maxlength="300" value="${escape(task.owner)}"></label>
+        <label>Срок<input type="date" name="due" value="${escape(task.due)}"></label>
+        <label>Тема<input name="topic" maxlength="300" value="${escape(task.topic)}"></label>
+        <label>Статус<select name="status">${Object.entries(statuses).map(([key,label]) => `<option value="${key}" ${key === task.status ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
+        <label class="meeting-check"><input name="agenda" type="checkbox" ${task.agenda ? 'checked' : ''}> Вынести на совещание</label>
+        ${proposal ? '' : '<label>Основание или подтверждение<input maxlength="2000" name="reason"></label>'}
+        <p role="alert" class="meeting-error"></p><button type="submit" class="meeting-primary">${proposal ? 'Подтвердить с уточнением' : 'Сохранить дело'}</button></form>`);
+      formHandler(dialog.querySelector('form'), async data => {
+        const values = Object.fromEntries(data);
+        const reason = values.reason || '';
+        delete values.reason;
+        values.agenda = data.has('agenda');
+        if (proposal) await write('decide',{proposal_id:proposal.id, decision:'accepted', task:values});
+        else {
+          const draft = await write('propose',{task:values, reason, task_id:task.id || null, task_version:task.version || null});
+          await write('decide',{proposal_id:draft.id, decision:'accepted'});
+        }
+        dialog.close();
+        active = closed(values) ? 'closed' : 'open';
+        feedback('Поручение сохранено.');
+        await refresh();
+      });
+    }
+    function describeImport(result) {
+      if (result.job_id) return result.state === 'ready' ? 'Расшифровка уже в реестре.' : 'Запись принята. Расшифровка появится в реестре.';
+      if (result.index_status !== 'text_indexed') return 'Материал в реестре. Текст пока не прочитан.';
+      const {proposed, skipped, partial} = result.suggestions;
+      return (result.reused ? 'Материал уже в реестре.' : 'Материал добавлен в «Протоколы».') +
+        (proposed ? ` На подтверждение добавлено: ${proposed}.` : ' Поручения можно предложить через ИИ-клиент или занести вручную.') +
+        (skipped || partial ? ' Часть строк требует отдельной сверки.' : '');
+    }
+    function materialForm() {
+      openDialog('Добавить материал совещания', `<form class="meeting-form">
+        <div class="meeting-grid"><label>Тема<input maxlength="250" name="topic"></label><label>Дата встречи<input type="date" name="meeting_date"></label></div>
+        <label>Вид материала<select name="kind"><option>Протокол</option><option>Расшифровка</option></select></label>
+        <label>Файл<input type="file" name="file" accept=".pdf,.docx,.xlsx,.xlsm,.xls,.csv,.tsv,.txt,.md${runtime.audio_available ? ',audio/*,video/*,.webm,.m4a' : ''}"></label>
+        <p class="meeting-reason">${runtime.audio_available ? 'Запись расшифруется локально через GigaAM.' : 'Для записи нужен GigaAM и FFmpeg. Можно добавить готовую TXT-расшифровку.'}</p>
+        <details><summary>Выбрать файл из документов проекта</summary><label>Поиск по имени файла<input type="search" name="document_query"></label>
+        <button type="button" data-find-document>Найти документ</button><label>Документ<select name="doc_id"><option value="">Выберите файл</option></select></label></details>
+        <p role="alert" class="meeting-error"></p><button type="submit" class="meeting-primary">Добавить в протоколы</button></form>`);
+      const form = dialog.querySelector('form');
+      let docs = [];
+      form.querySelector('[data-find-document]').addEventListener('click', async () => {
+        try {
+          const data = await request(path('/api/documents',{q:form.elements.document_query.value}));
+          docs = data.documents.filter(doc => doc.sha256 && ['.pdf','.docx','.xlsx','.xlsm','.xls','.csv','.tsv','.txt','.md'].includes(doc.extension));
+          form.elements.doc_id.innerHTML = '<option value="">' + (docs.length ? 'Выберите файл' : 'Подходящих файлов нет') + '</option>' +
+            docs.map(doc => `<option value="${escape(doc.doc_id)}">${escape(doc.relative_path)}</option>`).join('');
+        } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; }
+      });
+      formHandler(form, async data => {
+        const file = data.get('file'), selected = docs.find(doc => doc.doc_id === data.get('doc_id'));
+        const values = {topic:data.get('topic'), meeting_date:data.get('meeting_date'), kind:data.get('kind')};
+        if (!file?.name && !selected) throw Error('Выберите файл совещания.');
+        if (file?.name && selected) throw Error('Оставьте один файл: новый или из проекта.');
+        const result = file?.name ? await request(path('/api/meetings/upload',{filename:file.name, topic:values.topic, date:values.meeting_date, kind:values.kind}),
+          {method:'POST', headers:{'Content-Type':'application/octet-stream','X-Uvyazka-Token':runtime.write_token}, body:file}) :
+          await write('register',{...values, doc_id:selected.doc_id, sha256:selected.sha256});
+        dialog.close();
+        if (result.job_id) pendingImport = result.job_id;
+        if (result.suggestions?.proposed) active = 'proposals';
+        offerHandoff(result, describeImport(result));
+        await refresh();
+      });
+    }
+    async function history(taskId) {
+      const task = snapshot.tasks.find(item => item.id === taskId);
+      const result = await request(path('/api/meetings/history',{task_id:taskId}));
+      openDialog(task.name, `<div class="meeting-history">${result.items.map(entry => {
+        const changed = Object.keys(fields).filter(key => entry.before && entry.before[key] !== entry.after[key]);
+        return `<article><small>${escape(entry.decided_at.slice(0,10))}</small><p>${changed.map(key => `${fields[key]}: ${escape(display(key,entry.before[key]))} → ${escape(display(key,entry.after[key]))}`).join('<br>') || 'Поручение добавлено'}</p>
+          ${entry.reason ? `<p>${escape(entry.reason)}</p>` : ''}<div class="meeting-source">${sourceLinks(entry.source)}</div></article>`;
+      }).join('') || '<p>История пока пуста.</p>'}</div>`);
+    }
+    root.addEventListener('click', async event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const data = button.dataset;
+      if (data.close !== undefined) return dialog.close();
+      if (button.hasAttribute('data-source') && dialog.open) return dialog.close();
+      if (!runtime || !snapshot) return;
+      if (data.filter) {
+        active = data.filter;
+        paint();
+        filters.querySelector(`[data-filter="${active}"]`).focus();
+      } else if (data.action === 'new') taskForm();
+      else if (data.action === 'material') materialForm();
+      else if (data.action === 'handoff') {
+        try { await navigator.clipboard.writeText(handoff); button.textContent = 'Задание скопировано'; }
+        catch {
+          openDialog('Задание для ИИ', '<div class="meeting-form"><label>Скопируйте текст<textarea readonly rows="7"></textarea></label></div>');
+          dialog.querySelector('textarea').value = handoff;
+          dialog.querySelector('textarea').select();
+        }
+      }
+      else if (data.edit) taskForm(snapshot.tasks.find(item => item.id === data.edit));
+      else if (data.amend) {
+        const proposal = snapshot.proposals.find(item => item.id === data.amend);
+        taskForm(proposal.after, proposal);
+      } else if (data.history || data.accept || data.dismiss || data.retry) {
+        button.disabled = true;
+        try {
+          if (data.history) return await history(data.history);
+          if (data.retry) await write('retry',{job_id:data.retry});
+          else await write('decide',{proposal_id:data.accept || data.dismiss, decision:data.accept ? 'accepted' : 'dismissed'});
+          if (!data.retry) feedback(data.accept ? 'Поручение подтверждено.' : 'Предложение отклонено.');
+          await refresh();
+          filters.querySelector(`[data-filter="${active}"]`)?.focus();
+        } catch (error) { feedback(error.message,true); }
+        finally { button.disabled = false; }
+      }
+    });
+    search.addEventListener('input',paint);
+    owner.addEventListener('change',paint);
+    try { [runtime] = await Promise.all([request(path('/api/meetings/runtime')), refresh()]); }
+    catch (error) { feedback(error.message,true); find('.meeting-rows').textContent = ''; }
+  }
+  window.UvyazkaMeetingWork = {mount};
+})();

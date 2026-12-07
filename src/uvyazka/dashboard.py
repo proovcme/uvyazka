@@ -18,6 +18,9 @@ def make_handler(workspace: Workspace):
     rvt_scenes=RvtSceneUploads(workspace)
     from .intake import ProjectIntake
     intake = ProjectIntake(workspace)
+    from .meeting_materials import MeetingMaterials
+    from .meeting_http import PREFIX as MEETING_PREFIX
+    meeting_materials = MeetingMaterials(workspace)
     update_lock = threading.RLock()
     active_writes = 0
     maintenance = False
@@ -63,6 +66,9 @@ def make_handler(workspace: Workspace):
                 return self.send({"error": "Loopback host required"}, status=403)
             request = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(request.query).items()}
             try:
+                if request.path.startswith(MEETING_PREFIX):
+                    from .meeting_http import get as meeting_get
+                    return meeting_get(self, meeting_materials, uploads.token, request.path, q)
                 if request.path.startswith('/api/specifications/'):
                     from .specification_editor_http import serve_get as specification_get
                     return specification_get(self, workspace, uploads.token, request.path, q)
@@ -107,6 +113,8 @@ def make_handler(workspace: Workspace):
                 static.update({'/file-register.js': ('file-register.js','text/javascript'), '/file-register.css': ('file-register.css','text/css')})
                 static.update({'/project-registers.js': ('project-registers.js', 'text/javascript'),
                                '/project-registers.css': ('project-registers.css', 'text/css')})
+                static.update({'/meeting-work.js': ('meeting-work.js', 'text/javascript'),
+                               '/meeting-work.css': ('meeting-work.css', 'text/css')})
                 static.update({"/search.js": ("search.js", "text/javascript"), "/search.css": ("search.css", "text/css")})
                 static['/norms.js'] = ('norms.js', 'text/javascript')
                 static.update({'/equipment.js': ('equipment.js', 'text/javascript'),
@@ -222,15 +230,20 @@ def make_handler(workspace: Workspace):
             rvt_scene = request.path == RVT_SCENE_PATH
             norms = request.path.startswith('/norms/api/')
             equipment = request.path.startswith('/api/equipment/')
+            meetings = request.path.startswith(MEETING_PREFIX)
             review3d = request.path.startswith('/api/review3d/')
             desktop = request.path=='/api/desktop/backup' and getattr(self.server,'desktop_embed',False)
-            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms and not file_register and not equipment and not classification:
+            if request.path!='/api/rvt/upload' and not measurement and not intake_request and not catalogue and not structure and not specifications and not semantic and not viewer_workspace and not review3d and not desktop and not model_data and not rvt_scene and not norms and not file_register and not equipment and not classification and not meetings:
                 return self.send({"error": "Use explicit MCP tools for observations"}, status=405)
             origin=self.headers.get('Origin')
             from .desktop_http import ORIGINS
             if (origin and origin!='http://'+self.headers['Host'] and not (desktop and origin in ORIGINS)) or not hmac.compare_digest(self.headers.get('X-Uvyazka-Token',''),uploads.token):
                 return self.send({'error':'Open the local dashboard before writing'},status=403)
             try:
+                if meetings:
+                    from .meeting_http import post as meeting_post
+                    query = {key: values[0] for key, values in parse_qs(request.query).items()}
+                    return meeting_post(self, meeting_materials, request.path, query)
                 if classification:
                     from .file_classification import ClassificationConflict, FileClassification
                     query = {key: values[0] for key, values in parse_qs(request.query).items()}
@@ -263,7 +276,7 @@ def make_handler(workspace: Workspace):
                 if desktop:
                     from .desktop_http import backup
                     with update_lock:
-                        if active_writes:
+                        if active_writes or meeting_materials.active():
                             return self.send({'error':'Дождитесь завершения записи в проект'},status=409)
                         maintenance = True
                     try: result = backup(workspace)

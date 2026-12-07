@@ -26,11 +26,11 @@ function locatorName(l) {
   if (l.kind === 'docx_textbox') return 'Текстовое поле DOCX: ' + l.textbox;
   return 'Строка: ' + (l.line || l.row || '—');
 }
-let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'overview', offset = 0, timer, generation = 0;
+let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'work', offset = 0, timer, generation = 0;
 let analyticsProject='', projectsLight=false;
-const routes = {overview:'Обзор проекта',documents:'Документы',viewer:'3D-вьювер',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
+const routes = {work:'Дела и совещания',overview:'Обзор проекта',documents:'Документы',viewer:'3D-вьювер',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
 routes.registers = 'Реестры проекта';
-const needsAnalytics = () => !['#specifications','#registry','#documents','#registers','#viewer','#norms','#equipment'].includes(location.hash);
+const needsAnalytics = () => !['','#work','#specifications','#registry','#documents','#registers','#viewer','#norms','#equipment'].includes(location.hash);
 const sidebarRoutes = Object.entries(routes).filter(([key])=>!['documents','viewer','simulation'].includes(key));
 function viewerUrl(mode='') {
   const params = new URLSearchParams();
@@ -98,25 +98,30 @@ async function loadProject(id) {
   await route();
 }
 async function route() {
-  view = location.hash.slice(1) || 'overview';
+  view = ['','#content'].includes(location.hash) ? 'work' : location.hash.slice(1);
   if (view==='viewer') { location.replace(viewerUrl()); return; }
   if (view==='registry') view='documents';
   if (!routes[view]) view = 'overview';
   offset = 0;
   if (!current && !['portfolio','norms','equipment'].includes(view)) view = 'intake';
+  document.body.dataset.view = view;
   updateProjectBar();
   $('#page-title').textContent = routes[view];
   $('.heading p').textContent = view === 'intake' ? 'Папка или ZIP — единая память для человека и модели.' : 'Показатели и их основания в исходных документах.';
-  $('.heading p').hidden = ['specifications','documents','registers'].includes(view);
-  $('.heading .eyebrow').hidden = ['specifications','documents','registers'].includes(view);
-  $('main footer').hidden = view === 'specifications';
+  $('.heading p').hidden = ['work','specifications','documents','registers'].includes(view);
+  $('.heading .eyebrow').hidden = ['work','specifications','documents','registers'].includes(view);
+  $('main footer').hidden = ['work','specifications'].includes(view);
   $('#navigation').innerHTML = sidebarRoutes.map(([key,title]) =>
     `<a href="#${key}" class="nav-item ${key === view ? 'active' : ''}">${esc(title)}</a>`).join('');
   $('#section-select').innerHTML = '<option value="" disabled>Другие разделы</option>' +
     sidebarRoutes.map(([key,title]) => `<option value="${key}">${esc(title)}</option>`).join('');
   $('#section-select').value = sidebarRoutes.some(([key])=>key===view) ? view : '';
-  if(view==='intake'){await window.UvyazkaIntake.mount($('#view'),{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects();history.replaceState(null,'','#overview');await loadProject(id);}});return;}
-  $('.coverage-note').style.display=['norms','equipment','models','specifications','documents','registers'].includes(view)?'none':'';
+  if(view==='intake'){await window.UvyazkaIntake.mount($('#view'),{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects(true);history.replaceState(null,'','#work');await loadProject(id);}});return;}
+  $('.coverage-note').style.display=['work','norms','equipment','models','specifications','documents','registers'].includes(view)?'none':'';
+  if(view==='work'){
+    await window.UvyazkaMeetingWork.mount($('#view'),current);
+    return;
+  }
   if(view==='documents'){
     await window.UvyazkaFileRegister.mount($('#view'),current);
     return;
@@ -198,11 +203,17 @@ async function loadCoordinationIssues() {
   target.innerHTML = (data.graph_changed ? '<div class="empty">Граф изменён: проверку нужно повторить.</div>' : '') + (data.changed_documents?.length ? '<div class="empty">Источники изменились; отчёт исторический: '+esc(data.changed_documents.join(', '))+'</div>' : '') + data.items.map(i=>`<article class="issue-card"><span class="badge question">${({discrepancy:"Расхождение",question:"Вопрос",unchecked:"Не проверено"})[i.category] || "Вопрос"}</span><h3>${esc(i.message)}</h3><p>${esc(i.entity_id || 'Проект')} ${esc(i.port_id || '')} ${esc(i.mode || '')}</p><details><summary>Технические данные</summary><code>${esc(i.code)}</code></details>${i.sources?.length ? `<details><summary>Основания</summary><pre>${esc(JSON.stringify(i.sources,null,2))}</pre></details>`:''}</article>`).join('') + `<div class="table-meta">Пунктов в выбранной группе: ${data.total}<div class="pagination"><button data-coord-page="prev" ${offset ? '' : 'disabled'}>Назад</button><button data-coord-page="next" ${data.next_offset === null ? 'disabled' : ''}>Далее</button></div></div>`;
 }
 document.addEventListener('click', e => { const b=e.target.closest('[data-coord-page]'); if(b){offset=Math.max(0,offset+(b.dataset.coordPage==='next'?40:-40));loadCoordinationIssues().catch(showError);} });
-document.addEventListener('click', e => { const b = e.target.closest('[data-fact],[data-source],[data-next-source],[data-project]'); if (!b) return; if (b.dataset.fact) openFact(b.dataset.fact); else if (b.dataset.source) openSource(JSON.parse(b.dataset.source)); else if (b.dataset.nextSource) {const s=JSON.parse(b.dataset.nextSource);openSource(s,s.offset);} else if (b.dataset.project) {location.hash='overview';loadProject(b.dataset.project).catch(showError);} });
+document.addEventListener('click', e => { const b = e.target.closest('[data-fact],[data-source],[data-next-source],[data-project]'); if (!b) return; if (b.dataset.fact) openFact(b.dataset.fact); else if (b.dataset.source) openSource(JSON.parse(b.dataset.source)); else if (b.dataset.nextSource) {const s=JSON.parse(b.dataset.nextSource);openSource(s,s.offset);} else if (b.dataset.project) {history.replaceState(null,'','#work');loadProject(b.dataset.project).catch(showError);} });
 function showError(e) { UvyazkaLanguage.showError($('#view'), e); }
 $('#project-select').addEventListener('change', e => loadProject(e.target.value).catch(showError));
 $('#section-select').addEventListener('change', e => { if(e.target.value) location.hash = e.target.value; });
 $('#close-detail').addEventListener('click', () => $('#detail').close());
+$('.skip').addEventListener('click', event => {
+  event.preventDefault();
+  const content = $('#content');
+  content.tabIndex = -1;
+  content.focus();
+});
 window.addEventListener('hashchange', () => (current&&analyticsProject!==current&&needsAnalytics()?loadProject(current):route()).catch(showError));
 async function refreshProjects(light=false) {
   const data=await api(light?'/api/projects?light=1':'/api/projects'); projects=data.projects; projectsLight=light;

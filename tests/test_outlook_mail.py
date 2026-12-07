@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -255,7 +256,25 @@ def test_locked_cache_uses_a_temporary_snapshot(tmp_path, monkeypatch):
     assert streams[0].closed
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Native Outlook structured storage runs on Windows")
+def classic_outlook_available():
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    app_path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            try:
+                with winreg.OpenKey(hive, app_path, 0, winreg.KEY_READ | view) as key:
+                    executable = winreg.QueryValueEx(key, "")[0]
+            except OSError:
+                continue
+            if Path(os.path.expandvars(executable).strip('"')).is_file():
+                return True
+    return False
+
+
+@pytest.mark.skipif(not classic_outlook_available(), reason="Classic Outlook MAPI provider is not installed")
 def test_native_msg_copy_preserves_body_and_file_attachment(tmp_path):
     pytest.importorskip("win32com.mapi.mapi")
     from uvyazka.outlook_mapi import OutlookMAPI

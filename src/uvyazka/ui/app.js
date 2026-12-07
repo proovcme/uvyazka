@@ -26,29 +26,81 @@ function locatorName(l) {
   if (l.kind === 'docx_textbox') return 'Текстовое поле DOCX: ' + l.textbox;
   return 'Строка: ' + (l.line || l.row || '—');
 }
-let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'work', offset = 0, timer, generation = 0;
-let analyticsProject='', projectsLight=false;
-const routes = {work:'Дела и совещания',overview:'Обзор проекта',documents:'Документы',viewer:'3D-вьювер',specifications:'Спецификации',facts:'Записанные показатели',summary:'Найденные данные',rooms:'Помещения',capacity:'ТУ и мощности',quantities:'Объёмы и материалы',finance:'Финансы',checks:'Сопоставления',coordination:'Увязка разделов',rvt:'Загрузить RVT',simulation:'График и модель',models:'Данные моделей',measurements:'Лист и измерения',structure:'Листы и таблицы',search:'Поиск в проекте',norms:'Поиск норм',equipment:'Каталог оборудования',intake:'Приём проектов',portfolio:'Все проекты'};
-routes.registers = 'Реестры проекта';
-const needsAnalytics = () => !['','#work','#specifications','#registry','#documents','#registers','#viewer','#norms','#equipment'].includes(location.hash);
-const sidebarRoutes = Object.entries(routes).filter(([key])=>!['documents','viewer','simulation'].includes(key));
-function viewerUrl(mode='') {
+let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'home', offset = 0, timer;
+let analyticsProject='';
+const screenGroups = [
+  ['Проект', [
+    ['home','Главная','Объекты, этапы, ПД, модели, команда и переписка.'],
+    ['work','Дела и совещания','Поручения, встречи, протоколы и принятые решения.'],
+    ['finance','Финансы','Бюджет, его исполнение и наблюдения из документов.'],
+    ['search','Поиск в проекте','Поиск по документам и фрагментам с переходом к источнику.'],
+  ]],
+  ['Документы и реестры', [
+    ['documents','Документы','Архив файлов, дерево проекта и карточки источников.'],
+    ['registers','Реестры','Конструктор колонок, группировка, фильтры и экспорт в Excel.'],
+    ['structure','Листы и таблицы','Чтение таблиц, сверка ячеек и расчёты по источникам.'],
+    ['measurements','Лист и измерения','PDF, виды, масштаб, длины, площади и история замеров.'],
+    ['specifications','Спецификации','Редактор таблиц и связи с исходными данными.'],
+  ]],
+  ['Модели и координация', [
+    ['viewer','3D-вьювер','Модели, свойства, инженерные связи, DWG и DXF.'],
+    ['models','Данные моделей','Поиск по параметрам, видам и таблицам исходных моделей.'],
+    ['coordination','Увязка разделов','Сохранённые проверки, расхождения и вопросы к данным.'],
+    ['rvt','Обработка RVT','Загрузка, отчёт извлечения и переход к результатам в 3D.'],
+  ]],
+  ['Календарное планирование', [
+    ['schedule','График','Планы из Microsoft Project, даты, вехи и предшественники.'],
+  ]],
+  ['Показатели', [
+    ['overview','Обзор показателей','Состав проекта, полнота чтения и основные показатели.'],
+    ['tep','ТЭП','Площади, объёмы и другие показатели по исходным документам.'],
+    ['facts','Записанные показатели','Наблюдения, единицы, основания и исходные документы.'],
+    ['summary','Найденные данные','Числовые фрагменты из документов для последующей сверки.'],
+    ['rooms','Помещения','Наблюдения по помещениям с привязкой к источникам.'],
+    ['capacity','ТУ и мощности','Выданные условия, нагрузки и мощности из документов.'],
+    ['quantities','Объёмы и материалы','Наблюдения и найденные значения по работам и материалам.'],
+    ['checks','Сопоставления','Сохранённые сверки значений и исходные наблюдения.'],
+  ]],
+  ['Справочники и управление', [
+    ['norms','Поиск норм','Нормативная библиотека, редакции и актуальность.'],
+    ['equipment','Каталог оборудования','Поиск по каталогам производителей и карточкам изделий.'],
+    ['intake','Приём проектов','Папка или ZIP, источники и состояние обработки.'],
+    ['portfolio','Управление проектами','Открытие, архивирование и восстановление проектов.'],
+  ]],
+];
+const screens = new Map(screenGroups.flatMap(([,items])=>items).map(([id,title,description])=>[id,{title,description}]));
+screens.set('map',{title:'Карта экранов',description:'Рабочие разделы и инструменты Увязки.'});
+const globalScreens = new Set(['map','norms','equipment','intake','portfolio']);
+const primaryRoutes = ['home','work','finance','search','portfolio','map'];
+const headerRoutes = ['documents','registers','viewer','schedule'];
+const analyticsRoutes = new Set(['overview','tep','facts','summary','rooms','capacity','quantities','checks']);
+const financeRegisters = ['contract-totals','budget','budget-execution'];
+let routeRevision = 0;
+function viewerUrl() {
   const params = new URLSearchParams();
   if(current) params.set('project',current);
-  if(mode) params.set('mode',mode);
   const scope = new URLSearchParams(location.search);
   for (const key of ['register_view','register_stage','register_building','register_section','register_process']) {
     if(scope.has(key)) params.set(key,scope.get(key));
   }
   return '/simulation/'+(params.size?'?'+params:'');
 }
+function measurementUrl() {
+  return '/measurements/'+(current?'?'+new URLSearchParams({project:current}):'');
+}
+function screenHref(id) {
+  if(id==='viewer')return viewerUrl();
+  if(id==='measurements')return measurementUrl();
+  return '#'+id;
+}
 function updateProjectBar() {
-  $('#project-model').href = viewerUrl();
-  $('#project-schedule').href = viewerUrl('schedule');
-  if(view==='documents') $('#project-documents').setAttribute('aria-current','page');
-  else $('#project-documents').removeAttribute('aria-current');
-  if(view==='registers') $('#project-registers').setAttribute('aria-current','page');
-  else $('#project-registers').removeAttribute('aria-current');
+  document.querySelectorAll('.project-bar-nav [data-screen]').forEach(link=>{
+    const id = link.dataset.screen;
+    link.hidden = !current && !globalScreens.has(id);
+    link.href = screenHref(id);
+    if(view===id)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  });
 }
 function showProjectName(name) {
   const label = $('#project-name');
@@ -75,115 +127,180 @@ async function loadAutomaticData(){
 document.addEventListener('click',e=>{const b=e.target.closest('[data-automatic-page]');if(!b)return;offset=Math.max(0,offset+(b.dataset.automaticPage==='next'?30:-30));loadAutomaticData().catch(showError);});
 function filterBar(placeholder) { return `<div class="toolbar"><label class="search"><span class="sr-only">Поиск</span><input id="query" placeholder="${esc(placeholder)}" aria-label="Поиск"></label></div>`; }
 async function loadProject(id) {
-  const previousProject=current; const revision = ++generation; clearTimeout(timer); current = id; $('#detail').close();
+  const previousProject=current;
+  current = id;
   const u = new URL(location.href); u.searchParams.set('project', id);
   if(previousProject&&previousProject!==id){
-    for (const key of ['structure_table','structure_analysis','structure_task','register_stage','register_building','register_section','register_process','register','record']) u.searchParams.delete(key);
+    for (const key of [...u.searchParams.keys()]) if(key!=='project')u.searchParams.delete(key);
   }
   history.replaceState(null, '', u);
-  updateProjectBar();
-  if(!needsAnalytics()){
-    const entry=projects.find(p=>p.id===id);
-    $('#project-select').value=id;
-    showProjectName(entry?.name||id);
-    $('#snapshot').textContent='';
-    await route();return;
-  }
-  const data = await Promise.all([api('/api/status'),api('/api/facts'),api('/api/checks'),api('/api/summary')]); if (revision !== generation) return;
-  analyticsProject=id;
-  [status,{facts},{checks},summary] = data; $('#project-select').value = id;
-  showProjectName(status.project.name);
-  $('#snapshot').textContent = new Date(status.snapshot.snapshot_created).toLocaleString('ru-RU');
-  $('#coverage').textContent = `Автоматически найдено числовых фрагментов: ${summary.state?.candidate_count ?? 0}. Записанных наблюдений: ${facts.length}. Смысл, повторы и действующие ревизии требуют проверки.`;
+  $('#project-select').value = id;
+  showProjectName(projects.find(project=>project.id===id)?.name || id);
+  if(analyticsProject!==id)$('#snapshot').textContent='';
   await route();
 }
+async function loadAnalytics(revision) {
+  if(analyticsProject===current)return true;
+  const project=current;
+  const data = await Promise.all([api('/api/status'),api('/api/facts'),api('/api/checks'),api('/api/summary')]);
+  if(revision!==routeRevision)return false;
+  analyticsProject=project;
+  [status,{facts},{checks},summary] = data;
+  $('#snapshot').textContent = new Date(status.snapshot.snapshot_created).toLocaleString('ru-RU');
+  $('#coverage').textContent = `Автоматически найдено числовых фрагментов: ${summary.state?.candidate_count ?? 0}. Записанных наблюдений: ${facts.length}. Смысл, повторы и действующие ревизии требуют проверки.`;
+  return true;
+}
+function openProjectHome(id) {
+  history.replaceState(null,'','#home');
+  return loadProject(id);
+}
+function renderNavigation() {
+  const nav = $('#navigation');
+  const available = id => current || globalScreens.has(id);
+  const primary = primaryRoutes.filter(available);
+  const options = ids => ids.map(id=>`<option value="${id}">${esc(screens.get(id).title)}</option>`).join('');
+  const links = ids => ids.map(id=>
+    `<a href="${esc(screenHref(id))}" class="nav-item${id===view?' active':''}"${id===view?' aria-current="page"':''}>${esc(screens.get(id).title)}</a>`).join('');
+  const groups = screenGroups.slice(1).map(([name,items])=>[name,items.map(([id])=>id).filter(id=>available(id)&&!primary.includes(id))]);
+  const extraGroups = groups.map(([name,ids])=>[name,ids.filter(id=>!headerRoutes.includes(id))]);
+  const expanded = extraGroups.some(([,ids])=>ids.includes(view));
+  nav.innerHTML = links(primary) + `<details class="project-tools"${expanded?' open':''}>
+    <summary>Все разделы</summary>${extraGroups.filter(([,ids])=>ids.length).map(([name,ids])=>
+      `<div class="project-tool-group"><span>${esc(name)}</span>${links(ids)}</div>`).join('')}</details>`;
+  $('#section-select').innerHTML = '<option value="" disabled>Раздел проекта</option>' + options(primary) +
+    groups.filter(([,ids])=>ids.length).map(([name,ids])=>`<optgroup label="${esc(name)}">${options(ids)}</optgroup>`).join('');
+  $('#section-select').value = view;
+}
+function renderScreenMap(host) {
+  const groups = screenGroups.map(([name,items])=>{
+    const links = items.map(([id,title,description])=>{
+      const label = `<span><strong>${esc(title)}</strong><small>${esc(description)}</small></span>`;
+      return `<li>${current || globalScreens.has(id)
+        ? `<a href="${esc(screenHref(id))}">${label}<span aria-hidden="true">→</span></a>`
+        : `<span class="screen-map-unavailable">${label}</span>`}</li>`;
+    }).join('');
+    return `<section class="project-home-card screen-map-group"><h2>${esc(name)}</h2><ul>${links}</ul></section>`;
+  }).join('');
+  host.innerHTML = `${current?'':'<p class="screen-map-note">Для рабочих разделов нужен активный проект. <a href="#intake">Добавить проект →</a></p>'}
+    <div class="screen-map-grid">${groups}</div>`;
+}
 async function route() {
-  view = ['','#content'].includes(location.hash) ? 'work' : location.hash.slice(1);
-  if (view==='viewer') { location.replace(viewerUrl()); return; }
+  const revision = ++routeRevision;
+  clearTimeout(timer);
+  $('#detail').close();
+  view = ['','#content'].includes(location.hash) ? 'home' : location.hash.slice(1);
   if (view==='registry') view='documents';
-  if (!routes[view]) view = 'overview';
+  if (view==='simulation') view='schedule';
+  if (!screens.has(view)) view = 'home';
+  if (!current && !globalScreens.has(view)) view = 'intake';
+  if (['viewer','measurements'].includes(view)) { location.replace(screenHref(view)); return; }
   offset = 0;
-  if (!current && !['portfolio','norms','equipment'].includes(view)) view = 'intake';
   document.body.dataset.view = view;
   updateProjectBar();
-  $('#page-title').textContent = routes[view];
-  $('.heading p').textContent = view === 'intake' ? 'Папка или ZIP — единая память для человека и модели.' : 'Показатели и их основания в исходных документах.';
-  $('.heading p').hidden = ['work','specifications','documents','registers'].includes(view);
-  $('.heading .eyebrow').hidden = ['work','specifications','documents','registers'].includes(view);
-  $('main footer').hidden = ['work','specifications'].includes(view);
-  $('#navigation').innerHTML = sidebarRoutes.map(([key,title]) =>
-    `<a href="#${key}" class="nav-item ${key === view ? 'active' : ''}">${esc(title)}</a>`).join('');
-  $('#section-select').innerHTML = '<option value="" disabled>Другие разделы</option>' +
-    sidebarRoutes.map(([key,title]) => `<option value="${key}">${esc(title)}</option>`).join('');
-  $('#section-select').value = sidebarRoutes.some(([key])=>key===view) ? view : '';
-  if(view==='intake'){await window.UvyazkaIntake.mount($('#view'),{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects(true);history.replaceState(null,'','#work');await loadProject(id);}});return;}
-  $('.coverage-note').style.display=['work','norms','equipment','models','specifications','documents','registers'].includes(view)?'none':'';
+  $('#snapshot').hidden = !analyticsRoutes.has(view);
+  $('#page-title').textContent = view==='home' ? $('#project-name').textContent : screens.get(view).title;
+  $('.heading p').textContent = screens.get(view).description;
+  $('.heading p').hidden = ['home','documents','registers','finance'].includes(view);
+  $('main footer').hidden = !analyticsRoutes.has(view);
+  renderNavigation();
+  $('.coverage-note').hidden = true;
+  const host = document.createElement('div');
+  host.innerHTML = '<p class="loading" role="status">Открываем раздел…</p>';
+  const target = $('#view');
+  target.removeAttribute('role');
+  target.replaceChildren(host);
+  try { await renderScreen(host,revision); }
+  catch(error) { if(host.isConnected)showError(error); }
+}
+async function renderScreen(host, revision) {
+  if(view==='map'){renderScreenMap(host);return;}
+  if(view==='schedule'){await window.UvyazkaProjectSchedule.mount(host,current);return;}
+  if(view==='intake'){await window.UvyazkaIntake.mount(host,{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects(true);await openProjectHome(id);}});return;}
+  if(analyticsRoutes.has(view)){
+    host.innerHTML = '<p class="loading" role="status">Читаем показатели проекта…</p>';
+    if(!await loadAnalytics(revision)||!host.isConnected)return;
+    $('.coverage-note').hidden = false;
+  }
+  if(view==='home'||view==='finance'){
+    host.innerHTML = '<p class="loading" role="status">Читаем реестры проекта…</p>';
+    const {registers} = await api('/api/project-registers/list');
+    if(!host.isConnected)return;
+    if(view==='home'){
+      await window.UvyazkaProjectHome.mount(host,current,registers);
+      return;
+    }
+    const financial = financeRegisters.map(id=>registers.find(register=>register.id===id)).filter(Boolean);
+    if(financial.length){
+      await window.UvyazkaProjectRegisters.mount(host,current,{registers:financial});
+      return;
+    }
+    if(!await loadAnalytics(revision)||!host.isConnected)return;
+  }
   if(view==='work'){
-    await window.UvyazkaMeetingWork.mount($('#view'),current);
+    await window.UvyazkaMeetingWork.mount(host,current);
     return;
   }
   if(view==='documents'){
-    await window.UvyazkaFileRegister.mount($('#view'),current);
+    await window.UvyazkaFileRegister.mount(host,current);
     return;
   }
   if(view==='registers'){
-    await window.UvyazkaProjectRegisters.mount($('#view'),current);
+    await window.UvyazkaProjectRegisters.mount(host,current);
     return;
   }
   if(view==='specifications'){
     const project=current;
     const {mount}=await import('/simulation/assets/specification-editor.js');
-    if(view==='specifications'&&current===project)await mount($('#view'),project);
+    if(host.isConnected)await mount(host,project);
     return;
   }
-  if(view==='models'){$('.heading p').textContent='Поиск по свойствам и таблицы из исходных файлов без открытия 3D.';window.UvyazkaModelData.mount($('#view'),current);return;}
-  if(view==='norms'){$('.heading p').textContent='Нормативные документы, редакции и актуальность. Поиск без ИИ.';await window.UvyazkaNorms.mount($('#view'),current);return;}
-  if(view==='equipment'){$('.heading p').textContent='Поиск позиций и карточек в каталогах производителей.';await window.UvyazkaEquipment.mount($('#view'));return;}
-  if(view==='search'){await window.UvyazkaSearch.mount($('#view'),current);return;}
-  if(view==='structure'){await window.UvyazkaStructure.mount($('#view'),current);return;}
-  if(view==='rvt'){await window.UvyazkaRvt.mount(current,$('#view'));return;}
-  if(view==='measurements'){
-    $('#view').innerHTML=panel('Измерения по отдельным видам',`<div class="detail-info"><p>Выберите PDF, выделите вид, задайте контрольный размер и обведите длину или площадь. Контуры, источники и ревизии сохраняются в той же базе, с которой работает агент.</p><a class="button" href="/measurements/?project=${encodeURIComponent(current)}">Открыть лист и измерения →</a><p>Смена масштаба требует явного пересчёта. Числа без актуального основания помечаются вопросом.</p></div>`);return;
-  }
+  if(view==='models'){window.UvyazkaModelData.mount(host,current);return;}
+  if(view==='norms'){await window.UvyazkaNorms.mount(host,current);return;}
+  if(view==='equipment'){await window.UvyazkaEquipment.mount(host);return;}
+  if(view==='search'){await window.UvyazkaSearch.mount(host,current);return;}
+  if(view==='structure'){await window.UvyazkaStructure.mount(host,current);return;}
+  if(view==='rvt'){await window.UvyazkaRvt.mount(current,host);return;}
   if (view === 'portfolio') {
-    if(projectsLight)await refreshProjects();
-    $('#view').innerHTML = panel('Реестр проектов', `<div class="table-wrap"><table><thead><tr><th>Объект</th><th>Документы</th><th>Наблюдения</th><th></th></tr></thead><tbody>${projects.map(p => `<tr><td>${esc(p.name)}<span class="fact-id">${esc(p.id)} · ${esc(p.location)}</span></td><td>${p.counts?.documents ?? '—'}</td><td>${p.counts?.facts ?? '—'}</td><td><button class="source-button" data-project="${esc(p.id)}">Открыть →</button></td></tr>`).join('')}</tbody></table></div>`); return;
+    await window.UvyazkaProjectManagement.mount(host,{openProject:openProjectHome,projectsChanged:refreshProjectDirectory});
+    return;
   }
   if(view==='summary'){
-    $('#view').innerHTML=panel('Числовые данные из документов',`<div class="detail-info"><p>Автоматически найденные фрагменты с единицами и значения в строках таблиц. Группы предварительные; повторы, смысл и ревизии разбирает модель.</p><p>Обработано блоков: ${summary.state?.indexed_blocks||0} / ${summary.state?.total_blocks||0}. Блоков с ограниченной выдачей: ${summary.state?.truncated_blocks||0}.</p></div>`+filterBar('Название, система или контекст…')+`<label class="detail-info">Группа <select id="automatic-group"><option value="">Все</option><option value="tep">ТЭП и геометрия</option><option value="capacity">Мощности и нагрузки</option><option value="finance">Финансы</option><option value="quantities">Материалы и работы</option><option value="other">Прочие</option></select></label><div id="automatic-data"></div>`);
+    host.innerHTML=panel('Числовые данные из документов',`<div class="detail-info"><p>Автоматически найденные фрагменты с единицами и значения в строках таблиц. Группы предварительные; повторы, смысл и ревизии разбирает модель.</p><p>Обработано блоков: ${summary.state?.indexed_blocks||0} / ${summary.state?.total_blocks||0}. Блоков с ограниченной выдачей: ${summary.state?.truncated_blocks||0}.</p></div>`+filterBar('Название, система или контекст…')+`<label class="detail-info">Группа <select id="automatic-group"><option value="">Все</option><option value="tep">ТЭП и геометрия</option><option value="capacity">Мощности и нагрузки</option><option value="finance">Финансы</option><option value="quantities">Материалы и работы</option><option value="other">Прочие</option></select></label><div id="automatic-data"></div>`);
     $('#query').addEventListener('input',()=>{clearTimeout(timer);offset=0;timer=setTimeout(()=>loadAutomaticData().catch(showError),250);});
     $('#automatic-group').onchange=()=>{offset=0;loadAutomaticData().catch(showError);};
     await loadAutomaticData();return;
   }
   if (view === 'overview') {
     const count=status.counts, automatic=summary.state||{};
-    $('#view').innerHTML=`<div class="kpis">${[[count.documents,'Файлов в составе'],[count.pages,'Страниц / блоков'],[automatic.candidate_count||0,'Найденных числовых фрагментов'],[facts.length,'Записанных наблюдений']].map(([n,t])=>`<div class="kpi"><span class="kpi-label">${t}</span><strong class="kpi-value">${n}</strong></div>`).join('')}</div>`+
+    host.innerHTML=`<div class="kpis">${[[count.documents,'Файлов в составе'],[count.pages,'Страниц / блоков'],[automatic.candidate_count||0,'Найденных числовых фрагментов'],[facts.length,'Записанных наблюдений']].map(([n,t])=>`<div class="kpi"><span class="kpi-label">${t}</span><strong class="kpi-value">${n}</strong></div>`).join('')}</div>`+
       panel('Данные из источников',`<div class="detail-info"><p>Автоподготовка: ${automatic.indexed_blocks||0} / ${automatic.total_blocks||0} блоков. Найденные значения ещё требуют проверки смысла, повторов и ревизий.</p><a class="rvt-primary" href="#summary">Все найденные данные →</a></div>`+candidateTable(summary.highlights||[]))+
       panel('Записанные основные показатели',factTable(facts.filter(f=>f.group==='tep').slice(0,16)))+
       panel('Состав проекта',`<div class="detail-info">${Object.entries(summary.inventory?.folders||{}).map(([name,n])=>`<p>${esc(name)}: ${n} файлов</p>`).join('')}<p>${Object.entries(summary.inventory?.formats||{}).map(([name,n])=>`${esc(name)}: ${n}`).join(' · ')}</p><a class="source-button" href="#documents">Открыть документы →</a></div>`)+
       panel('Покрытие чтения',`<div class="detail-info">${Object.entries(status.coverage).map(([key,n])=>`<p>${esc(processingNames[key]||key)}: ${n}</p>`).join('')}<p>Сохранённых сопоставлений: ${count.checks}. Чтение текста и подготовка числовых кандидатов не подтверждают инженерную согласованность.</p></div>`)+
       ['discrepancy','question','unchecked'].map(category=>panel(({discrepancy:'Расхождения в сопоставленных данных',question:'Вопросы к данным',unchecked:'Ещё не проверено'})[category],issueList(checks.filter(c=>c.category===category)))).join('');return;
   }
-  if (view === 'simulation') {
-    $('#view').innerHTML = panel('График и пространственная модель', `<div class="detail-info"><p>Расчёт работ с ресурсными ограничениями, воспроизведение и основания длительностей. Геометрия может быть условной.</p><a class="source-button" href="${esc(viewerUrl('schedule'))}">Открыть график →</a></div>`); return;
-  }
   if (view === 'coordination') {
-    const key = current; const data = await api('/api/coordination/audits'); if (key !== current || view !== 'coordination') return;
-    if (!data.items.length) { $('#view').innerHTML = panel('Общая согласованность проекта', '<div class="empty">Нет сохранённых проверок. Агенту нужно собрать объекты и требования проекта и вызвать audit_project_graph.</div>'); return; }
-    const audit = data.items.at(-1); $('#view').innerHTML = panel('Покрытие проверки', `<div class="detail-info"><p>Ревизия графа: ${audit.revision}. Объектов: ${audit.entity_count}. Пунктов: ${audit.issue_count}. Расхождений: ${audit.finding_counts.discrepancy}; вопросов: ${audit.finding_counts.question}; непроверенный объём: ${audit.finding_counts.unchecked}.</p><p>Рассмотрено документов из заданного состава: ${audit.coverage.reviewed_expected_documents} / ${audit.coverage.expected_documents}.</p><p>Разделы, ожидающие разбора: ${esc(audit.coverage.missing_disciplines.join(', ') || 'В заданном составе отсутствуют')}.</p><p>${esc(audit.interpretation)}</p><p>Проверка относится к переданным данным. Полнота проекта не подтверждена.</p></div>`) + panel('Результаты проверки', '<label>Показать <select id="finding-category"><option value="">Все пункты</option value="discrepancy">Расхождения</option><option value="question">Вопросы</option><option value="unchecked">Непроверенный объём</option></select></label><p>Пункты отчёта не являются автоматически подтверждёнными ошибками проекта.</p><div id="coordination-issues"></div>');
+    const data = await api('/api/coordination/audits'); if(!host.isConnected)return;
+    if (!data.items.length) { host.innerHTML = panel('Общая согласованность проекта', '<div class="detail-info"><p>Проверок пока нет. Для проверки согласованности нужны объекты, требования и ссылки на исходные документы.</p><a href="#registers">Реестры →</a> · <a href="#documents">Документы →</a></div>'); return; }
+    const audit = data.items.at(-1); host.innerHTML = panel('Покрытие проверки', `<div class="detail-info"><p>Ревизия графа: ${audit.revision}. Объектов: ${audit.entity_count}. Пунктов: ${audit.issue_count}. Расхождений: ${audit.finding_counts.discrepancy}; вопросов: ${audit.finding_counts.question}; непроверенный объём: ${audit.finding_counts.unchecked}.</p><p>Рассмотрено документов из заданного состава: ${audit.coverage.reviewed_expected_documents} / ${audit.coverage.expected_documents}.</p><p>Разделы, ожидающие разбора: ${esc(audit.coverage.missing_disciplines.join(', ') || 'В заданном составе отсутствуют')}.</p><p>${esc(audit.interpretation)}</p><p>Проверка относится к переданным данным. Полнота проекта не подтверждена.</p></div>`) + panel('Результаты проверки', '<label>Показать <select id="finding-category"><option value="">Все пункты</option value="discrepancy">Расхождения</option><option value="question">Вопросы</option><option value="unchecked">Непроверенный объём</option></select></label><p>Пункты отчёта не являются автоматически подтверждёнными ошибками проекта.</p><div id="coordination-issues"></div>');
     $('#coordination-issues').dataset.audit = audit.audit_id; offset=0; $('#finding-category').onchange=()=>{offset=0;loadCoordinationIssues().catch(showError);}; await loadCoordinationIssues(); return;
   }
-  if (view === 'checks') { $('#view').innerHTML = panel('Сохранённые сопоставления', issueList(checks)); return; }
+  if (view === 'checks') { host.innerHTML = panel('Сохранённые сопоставления', issueList(checks)); return; }
   const selected = facts.filter(f => view === 'facts' || f.group === view);
-  const withAutomatic=['capacity','quantities','finance'].includes(view);
-  $('#view').innerHTML = panel(routes[view], filterBar('Название, номер или значение…') + '<div id="facts-table">' + factTable(selected) + '</div>')+(withAutomatic?panel('Автоматически найдено в документах','<div class="detail-info">Группа предварительная. Смысл, повторы и версии требуют проверки.</div><div id="automatic-data" data-group="'+view+'"></div>'):'');
+  const withAutomatic=['tep','capacity','quantities','finance'].includes(view);
+  const notice = view==='finance' ? '<p class="detail-info">Бюджет проекта ещё не заведён. Ниже финансовые наблюдения из документов.</p>' : '';
+  host.innerHTML = panel(view==='finance'?'Финансовые наблюдения':screens.get(view).title, notice + filterBar('Название, номер или значение…') + '<div id="facts-table">' + factTable(selected) + '</div>')+(withAutomatic?panel('Автоматически найдено в документах','<div class="detail-info">Группа предварительная. Смысл, повторы и версии требуют проверки.</div><div id="automatic-data" data-group="'+view+'"></div>'):'');
   $('#query').addEventListener('input', e => { const q = e.target.value.toLowerCase(); $('#facts-table').innerHTML = factTable(selected.filter(f => `${f.id} ${f.name} ${f.value}`.toLowerCase().includes(q)));if(withAutomatic){clearTimeout(timer);offset=0;timer=setTimeout(()=>loadAutomaticData().catch(showError),250);} });
   if(withAutomatic)await loadAutomaticData();
 }
 function show(content) { $('#detail-body').innerHTML = content; if (!$('#detail').open) $('#detail').showModal(); }
 function openFact(id) {
   const f = facts.find(item => item.id === id); if (!f) return;
-  show(`<h2 id="detail-title">${esc(f.name)}</h2><div class="detail-value">${number(f.value)} <small>${esc(unit(f.unit))}</small></div><p>${esc(basis(f.basis))}</p><div class="detail-info">Наблюдение из источника · ревизия ${f.revision}. Инженерно не принято.${Object.values(f.source_freshness).some(s => s !== 'snapshot_metadata_matches') ? '<p>Источник изменился или недоступен.</p>' : ''}</div><h3>Источники</h3>${f.sources.map(s => `<div class="source-item"><strong>${esc(s.doc_id)}</strong> · страница/блок ${s.page_number}<div><button class="source-button" data-source="${esc(JSON.stringify(s))}">Показать данные</button></div></div>`).join('')}<div id="source-preview"></div>`);
+  show(`<h2 id="detail-title">${esc(f.name)}</h2><div class="detail-value">${number(f.value)} <small>${esc(unit(f.unit))}</small></div><p>${esc(basis(f.basis))}</p><div class="detail-info">Наблюдение из источника · ревизия ${f.revision}. Инженерно не принято.${Object.values(f.source_freshness).some(s => !['snapshot_metadata_matches','content_hash_matches'].includes(s)) ? '<p>Проверьте доступность и версию источника.</p>' : ''}</div><h3>Источники</h3>${f.sources.map(s => {
+    const pdf = s.pdf_page ? '/api/pdf?' + new URLSearchParams({project_id:current,doc_id:s.doc_id,sha256:s.sha256}) + '#page='+s.pdf_page : '';
+    return `<div class="source-item"><strong>${esc(s.document_name||s.doc_id)}</strong> · страница/блок ${esc(s.page_number)}
+      <div><button class="source-button" data-source="${esc(JSON.stringify(s))}">Показать данные</button>${pdf?` <a href="${esc(pdf)}" target="_blank" rel="noopener">Открыть PDF, стр. ${esc(s.pdf_page)}</a>`:''}</div></div>`;
+  }).join('')}<div id="source-preview"></div>`);
 }
 async function openSource(s, nextOffset = 0) {
   if (!$('#detail').open) show(`<h2 id="detail-title">Источник</h2><div id="source-preview"></div>`);
@@ -203,10 +320,10 @@ async function loadCoordinationIssues() {
   target.innerHTML = (data.graph_changed ? '<div class="empty">Граф изменён: проверку нужно повторить.</div>' : '') + (data.changed_documents?.length ? '<div class="empty">Источники изменились; отчёт исторический: '+esc(data.changed_documents.join(', '))+'</div>' : '') + data.items.map(i=>`<article class="issue-card"><span class="badge question">${({discrepancy:"Расхождение",question:"Вопрос",unchecked:"Не проверено"})[i.category] || "Вопрос"}</span><h3>${esc(i.message)}</h3><p>${esc(i.entity_id || 'Проект')} ${esc(i.port_id || '')} ${esc(i.mode || '')}</p><details><summary>Технические данные</summary><code>${esc(i.code)}</code></details>${i.sources?.length ? `<details><summary>Основания</summary><pre>${esc(JSON.stringify(i.sources,null,2))}</pre></details>`:''}</article>`).join('') + `<div class="table-meta">Пунктов в выбранной группе: ${data.total}<div class="pagination"><button data-coord-page="prev" ${offset ? '' : 'disabled'}>Назад</button><button data-coord-page="next" ${data.next_offset === null ? 'disabled' : ''}>Далее</button></div></div>`;
 }
 document.addEventListener('click', e => { const b=e.target.closest('[data-coord-page]'); if(b){offset=Math.max(0,offset+(b.dataset.coordPage==='next'?40:-40));loadCoordinationIssues().catch(showError);} });
-document.addEventListener('click', e => { const b = e.target.closest('[data-fact],[data-source],[data-next-source],[data-project]'); if (!b) return; if (b.dataset.fact) openFact(b.dataset.fact); else if (b.dataset.source) openSource(JSON.parse(b.dataset.source)); else if (b.dataset.nextSource) {const s=JSON.parse(b.dataset.nextSource);openSource(s,s.offset);} else if (b.dataset.project) {history.replaceState(null,'','#work');loadProject(b.dataset.project).catch(showError);} });
+document.addEventListener('click', e => { const b = e.target.closest('[data-fact],[data-source],[data-next-source]'); if (!b) return; if (b.dataset.fact) openFact(b.dataset.fact); else if (b.dataset.source) openSource(JSON.parse(b.dataset.source)); else if (b.dataset.nextSource) {const s=JSON.parse(b.dataset.nextSource);openSource(s,s.offset);} });
 function showError(e) { UvyazkaLanguage.showError($('#view'), e); }
-$('#project-select').addEventListener('change', e => loadProject(e.target.value).catch(showError));
-$('#section-select').addEventListener('change', e => { if(e.target.value) location.hash = e.target.value; });
+$('#project-select').addEventListener('change', e => openProjectHome(e.target.value).catch(showError));
+$('#section-select').addEventListener('change', e => { if(e.target.value)location.assign(screenHref(e.target.value)); });
 $('#close-detail').addEventListener('click', () => $('#detail').close());
 $('.skip').addEventListener('click', event => {
   event.preventDefault();
@@ -214,17 +331,38 @@ $('.skip').addEventListener('click', event => {
   content.tabIndex = -1;
   content.focus();
 });
-window.addEventListener('hashchange', () => (current&&analyticsProject!==current&&needsAnalytics()?loadProject(current):route()).catch(showError));
+window.addEventListener('hashchange', () => {
+  route().catch(showError);
+  $('#page-title').focus({preventScroll:true});
+  window.scrollTo(0,0);
+});
+window.addEventListener('popstate', () => {
+  if(location.hash==='#'+view)route().catch(showError);
+});
 async function refreshProjects(light=false) {
-  const data=await api(light?'/api/projects?light=1':'/api/projects'); projects=data.projects; projectsLight=light;
+  const data=await api(light?'/api/projects?light=1':'/api/projects'); projects=data.projects;
   $('#project-select').innerHTML=projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   $('#project-select').disabled=!projects.length;
   if(current)$('#project-select').value=current;
   return data;
 }
+async function refreshProjectDirectory() {
+  const {default_project} = await refreshProjects(true);
+  if(view!=='portfolio'||projects.some(project=>project.id===current))return;
+  current = default_project || '';
+  const url = new URL(location.href);
+  for(const key of [...url.searchParams.keys()])url.searchParams.delete(key);
+  if(current)url.searchParams.set('project',current);
+  history.replaceState(null,'',url);
+  $('#project-select').value = current;
+  showProjectName(projects.find(project=>project.id===current)?.name || 'Проекты');
+  $('#snapshot').textContent = '';
+  updateProjectBar();
+  renderNavigation();
+}
 (async () => { try {
-  const data=await refreshProjects(!needsAnalytics());
-  if(!projects.length){$('#coverage').textContent='Добавьте проект через папку или ZIP. Он будет доступен вам и модели через MCP.';await route();return;}
+  const data=await refreshProjects(true);
+  if(!projects.length){await route();return;}
   const requested=new URL(location.href).searchParams.get('project');
   await loadProject(projects.some(p=>p.id===requested)?requested:data.default_project);
 } catch(e){showError(e);} })();

@@ -1,4 +1,6 @@
 import {sameReadSource,rvtMode} from './browser-rvt-direct';
+import '../../src/uvyazka/ui/project-history.js';
+import '../../src/uvyazka/ui/table-controls.js';
 import {lesTarget,showLesSource} from './les-source';
 import {cadEntityTarget,cadOriginal,sceneForSource} from './les-geometry';
 let lesSourceTarget:ReturnType<typeof lesTarget>=null,lesSourceError='';
@@ -70,7 +72,7 @@ const selection=new Set<string>();let networkHighlights=new Set<string>();const 
 let workspaceMode: "view"|"simulate" = "view", cadFrame:HTMLIFrameElement|null=null;
 const entryParams = new URL(location.href).searchParams;
 const entryProject = entryParams.get('project') || '';
-const entrySchedule = entryParams.get('mode')==='schedule';
+const registeredModel = !DEMO ? entryParams.get('source_model') : null;
 const documentScopeKeys = ['register_view','register_stage','register_building','register_section','register_process'];
 let project = entryProject;
 let measurementProject=project||'browser-local';
@@ -78,7 +80,6 @@ let sceneMembers:SceneMember[]=[],loadedBinary:ArrayBuffer|null=null;
 let sceneVersion=0,sceneCompositionOpen=false,scenePreparation:AbortController|null=null,revisionPreparation:AbortController|null=null;
 let sourceChanges:unknown[]=[];
 let requestedModel = new URL(location.href).searchParams.get('model') || '';
-let requestedRun = new URL(location.href).searchParams.get('run') || '';
 let viewer: Viewer | null = null, model: ModelPackage | null = null, run: RunPackage | null = null, clock: PlaybackClock | null = null, frame = 0, last = 0, generation = 0, modelGeneration = 0;
 const visibility=new ModelVisibility();let visibilityModelId='',treeItems:BimElement[]=[],sceneFilterItems:BimElement[]=[],hiddenOnly=false;
 let parameterFilters:ParameterFilter[]=[];
@@ -165,8 +166,23 @@ const recovery=autoRecovery({project:()=>measurementProject,capture:captureWorks
 let initialLoad:Promise<void>=Promise.resolve();
 const recoveryBanner=document.createElement('section');recoveryBanner.className='recovery-banner';recoveryBanner.hidden=true;document.querySelector('.app-header')!.after(recoveryBanner);
 void listRecovery(measurementProject).then(rows=>{const row=rows[0];if(!row)return;const text=document.createElement('span');text.textContent='Сохранилась работа: '+row.filename;const resume=document.createElement('button');resume.textContent='Восстановить последнюю работу';resume.onclick=async()=>{resume.disabled=true;try{await initialLoad;const target=measurementProject,scene=await readRecovery(target,row.id);if(!scene||target!==measurementProject)throw Error('Автосохранение выбранного проекта недоступно');await restoreWorkspace(scene);recoveryBanner.hidden=true;}catch(reason){error(reason);}finally{resume.disabled=false;}};const close=document.createElement('button');close.textContent='Позже';close.onclick=()=>recoveryBanner.hidden=true;recoveryBanner.replaceChildren(text,resume,close);recoveryBanner.hidden=false;}).catch(()=>{});
-for(const name of ['input','change','click','pointerup','keyup','wheel'])document.addEventListener(name,event=>{const target=event.target as HTMLElement;if(target?.closest?.('#conversion-dialog,.import-journal'))return;recovery.dirty();},{passive:true});
+for(const name of ['input','change','click','pointerup','keyup','wheel'])document.addEventListener(name,event=>{const target=event.target as HTMLElement;if(target?.closest?.('#conversion-dialog,.import-journal,[data-project-exit],[data-history-step],#memory-link,#measurement-link'))return;recovery.dirty();},{passive:true});
+if(!DEMO)document.querySelectorAll<HTMLAnchorElement>('[data-project-exit],#memory-link,#measurement-link').forEach(link=>{
+  link.addEventListener('click', async event=>{
+    if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!recovery.hasPending())return;
+    event.preventDefault();
+    const href=link.href;
+    await recovery.flush();
+    location.assign(href);
+  });
+});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')void recovery.flush();});
+document.addEventListener('uvyazka-history-step', event=>{
+  if(!recovery.hasPending())return;
+  event.preventDefault();
+  const step = (event as CustomEvent<'back'|'forward'>).detail;
+  void recovery.flush().then(()=>history[step]());
+});
 window.addEventListener('beforeunload',event=>{if(recovery.hasPending()){event.preventDefault();event.returnValue=true;}});window.addEventListener('pagehide',()=>recovery.dispose());
 el('workspace-settings').onclick=()=>{el<HTMLDialogElement>('file-dialog').close();el('open-workspace').click();};
 function captureWorkspace():Omit<SavedScene,'id'|'name'|'created_at'|'project_id'>{
@@ -229,7 +245,7 @@ function renderState() {
     viewer?.setSite(null);viewer?.setConstruction(null);el('resources').innerHTML='';
     if(selectedId)return;
     el('inspector-title').textContent=cadFrame?'Чертёж':'Свойства модели';
-    el('inspector').innerHTML=cadFrame?'<p>DWG / DXF: просмотр чертежа, масштабирование и слои.</p><p>Для строительной симуляции нужна модель с элементами и объёмами. Чертёж сам по себе их не подтверждает.</p>':model?`<p><strong>${esc(model.source.filename)}</strong></p><dl><dt>Объектов с геометрией</dt><dd>${model.elements.filter(e=>e.role==='element'&&e.mesh).length}</dd><dt>Уровней</dt><dd>${levelSummary(model)}</dd><dt>Источник</dt><dd>${esc(sourceFormatLabel(model.source))}</dd></dl><p>Выберите элемент на модели или в структуре, чтобы увидеть свойства и количества.</p>`:'<p>Откройте DWG, DXF, RVT, IFC, NWD или NWC.</p>';
+    el('inspector').innerHTML=cadFrame?'<p>DWG / DXF: просмотр чертежа, масштабирование и слои.</p><p>Доступны просмотр и работа со слоями.</p>':model?`<p><strong>${esc(model.source.filename)}</strong></p><dl><dt>Объектов с геометрией</dt><dd>${model.elements.filter(e=>e.role==='element'&&e.mesh).length}</dd><dt>Уровней</dt><dd>${levelSummary(model)}</dd><dt>Источник</dt><dd>${esc(sourceFormatLabel(model.source))}</dd></dl><p>Выберите элемент на модели или в структуре, чтобы увидеть свойства и количества.</p>`:'<p>Откройте DWG, DXF, RVT, IFC, NWD или NWC.</p>';
     if(model){const coverage=document.createElement('details');const title=document.createElement('summary');title.textContent='Что удалось прочитать';coverage.append(title);const body=document.createElement('div');coverage.append(body);renderCoverage(body,model);el('inspector').append(coverage);}
     return;
   }
@@ -263,9 +279,21 @@ async function loadProject(id:string,skipModel=false) {
   el('viewer-project-name').textContent=projectName;
   el('viewer-project-name').title=projectName;
   if(!DEMO){
-    el<HTMLAnchorElement>('memory-link').href='/?'+projectUrl;
+    el<HTMLAnchorElement>('memory-link').href='/?'+projectUrl+'#home';
+    el<HTMLAnchorElement>('viewer-model-register').href='/?'+new URLSearchParams({project:id,register:'bim-models'})+'#registers';
     for(const key of documentScopeKeys) if(id===entryProject && entryParams.has(key)) projectUrl.set(key,entryParams.get(key)!);
-    el<HTMLAnchorElement>('back').href='/?'+projectUrl+'#documents';
+    const back=el<HTMLAnchorElement>('back');
+    const modelRecord=id===entryProject ? entryParams.get('model_record') : null;
+    if(modelRecord){
+      back.href='/?'+new URLSearchParams({project:id,register:'bim-models',record:modelRecord})+'#registers';
+      back.textContent='Карточка модели';
+    }else{
+      back.href='/?'+projectUrl+'#documents';
+      back.textContent='Документы';
+    }
+    if(id===entryProject&&registeredModel){
+      for(const key of ['source_model','model_record','source_sha256'])if(entryParams.has(key))projectUrl.set(key,entryParams.get(key)!);
+    }
   }
   el('measurement-link').hidden=DEMO;
   if(!DEMO)el<HTMLAnchorElement>('measurement-link').href='/measurements/?project='+encodeURIComponent(id);
@@ -274,15 +302,16 @@ async function loadProject(id:string,skipModel=false) {
   if(individualRendering)projectUrl.set('rendering','individual');
   if(legacyInteractions)projectUrl.set('interactions','legacy');
   history.replaceState(null,'','?'+projectUrl);
-  const key=project; const [models,runs]=await Promise.all([api<{items:{model_id:string;name:string}[]}>('models'),api<{items:{run_id:string;scenario_id:string;scenario_revision:number;duration_minutes:number;name?:string}[]}>('runs')]); if(key!==project)return;
+  const key=project;
+  const models=await api<{items:{model_id:string;name:string}[]}>('models');
+  if(key!==project)return;
   el<HTMLSelectElement>('models').innerHTML='<option value="">Без геометрии</option>'+models.items.map(m=>`<option value="${esc(m.model_id)}">${esc(m.name)}</option>`).join('');
-  el<HTMLSelectElement>('runs').innerHTML='<option value="">Выберите расчёт</option>'+runs.items.map(r=>`<option value="${esc(r.run_id)}">${esc(r.name||r.scenario_id)} · ревизия ${r.scenario_revision} · ${r.duration_minutes} мин</option>`).join('');
-  if(skipModel){await loadRun('');return;}
-  const requested=runs.items.find(r=>r.run_id===requestedRun);
-  if(requested){el<HTMLSelectElement>('runs').value=requested.run_id;await loadRun(requested.run_id);}
-  else if(models.items.some(m=>m.model_id===requestedModel)){el<HTMLSelectElement>('models').value=requestedModel;await loadRun('');await loadModel(requestedModel);}
-  else if(runs.items.length&&!DEMO){el<HTMLSelectElement>('runs').value=runs.items.at(-1)!.run_id; await loadRun(runs.items.at(-1)!.run_id);} else {await loadRun(''); await loadModel(models.items[0]?.model_id||'');el<HTMLSelectElement>('models').value=models.items[0]?.model_id||'';}
-  requestedModel='';requestedRun='';
+  await loadRun('');
+  if(skipModel)return;
+  const modelId = models.items.find(entry=>entry.model_id===requestedModel)?.model_id ?? models.items[0]?.model_id ?? '';
+  el<HTMLSelectElement>('models').value=modelId;
+  await loadModel(modelId);
+  requestedModel='';
 }
 let touring=false,tourIndex=0,tourElapsed=0;
 function showScene(index:number) {if(!run||!model||!clock)return; const scenes=workScenes(run,model); const s=scenes[index];if(!s)return;el<HTMLSelectElement>('scenes').value=String(index);clock.seek(s.start);renderState();setSceneCut(s.cut??null);if(s.targetIds.length)viewer?.focusTargets(s.targetIds);else viewer?.fit();if(s.reference){viewer?.setConstruction(null);viewer?.setSite(null);}}
@@ -330,11 +359,10 @@ el('cut-axis').onchange=updateCut;el('cut-reverse').onchange=updateCut;
 el('cut-box').onclick=()=>{if(!viewer?.sectionBox(true))error('Выберите элемент для ограничения области');else el('cut-height').textContent='Область + 50 мм';};
 el('xray').onclick=()=>{const active=el('xray').getAttribute('aria-pressed')!=='true';el('xray').setAttribute('aria-pressed',String(active));viewer?.setXray(active,model?.elements??[]);};
 document.body.classList.add('viewer-app','schedule-open');document.body.dataset.mode='view';
-if(DEMO){const downloads=document.createElement('a');downloads.href='./downloads/';downloads.textContent='Исходники';el('open-workspace').before(downloads);el('back').hidden=true;document.body.classList.add('public-demo');el<HTMLAnchorElement>('memory-link').href='https://github.com/proovcme/uvyazka';document.querySelector('.notice')!.textContent='Учебная модель. Откройте свой файл или перейдите в «График», чтобы изучить сценарий строительства.';}
+if(DEMO){const downloads=document.createElement('a');downloads.href='./downloads/';downloads.textContent='Исходники';el('open-workspace').before(downloads);el('back').hidden=true;el('viewer-model-register').hidden=true;document.body.classList.add('public-demo');el<HTMLAnchorElement>('memory-link').href='https://github.com/proovcme/uvyazka';document.querySelector('.notice')!.textContent='Откройте учебную модель или свой файл.';}
 function setMode(mode:'view'|'simulate') {
   if(mode==='simulate'&&cadFrame){error('DWG открыт как чертёж. Для симуляции загрузите IFC или RVT с геометрией и рассчитайте сценарий.');return;}
   spatial.reset();workspaceMode=mode;document.body.dataset.mode=mode;
-  el('mode-view').setAttribute('aria-pressed',String(mode==='view'));el('mode-simulate').setAttribute('aria-pressed',String(mode==='simulate'));
   const modeUrl=new URL(location.href);
   if(mode==='simulate')modeUrl.searchParams.set('mode','schedule');else modeUrl.searchParams.delete('mode');
   if(modeUrl.href!==location.href)history.replaceState(null,'',modeUrl);
@@ -343,7 +371,6 @@ function setMode(mode:'view'|'simulate') {
   applySceneVisibility();
   renderState();if(mode==='view')viewer?.fit();
 }
-el('mode-view').onclick=()=>setMode('view');el('mode-simulate').onclick=()=>setMode('simulate');
 function sceneVisible(instance:string|undefined){return !instance?(sceneMembers.length!==1||sceneMembers[0].visible):sceneMembers.find(m=>m.instanceId===instance)?.visible!==false;}
 function applySceneVisibility(){
   const start=performance.now();
@@ -521,7 +548,7 @@ function browserDownload(kind:string,data:RunPackage) {
 function commitBrowserContext(append:boolean){if(!append){catalogues.clear();sourceChanges=[];document.querySelector('.source-update-banner')?.remove();}documentPanel.set(null);renderElements();
 
 
-    closeCad();setMode('view');el('error').hidden=true;el('element-tree').innerHTML='';++generation;++modelGeneration;if(DEMO)project='browser-local';catalogueProject=project;el<HTMLSelectElement>('projects').innerHTML='<option>Локальный файл в браузере</option>';el<HTMLSelectElement>('runs').innerHTML='<option>Сценарий не рассчитан</option>';el<HTMLSelectElement>('models').innerHTML='<option>Чтение модели</option>';el<HTMLSelectElement>('scenes').innerHTML='<option value="">Выберите сцену</option>';document.querySelector('.notice')!.textContent=(DEMO?'Свой файл обрабатывается в браузере и не отправляется на сервер.':'Производная модель сохраняется в локальной базе проекта и доступна MCP.')+' Сценарий предварительный: технология, выработка и связи требуют проверки.';browserRun=null;for(const url of browserUrls)URL.revokeObjectURL(url);browserUrls.length=0;for(const key of ['projects','models','runs'])el<HTMLSelectElement>(key).disabled=true;}
+    closeCad();setMode('view');el('error').hidden=true;el('element-tree').innerHTML='';++generation;++modelGeneration;if(DEMO)project='browser-local';catalogueProject=project;el<HTMLSelectElement>('projects').innerHTML='<option>Локальный файл в браузере</option>';el<HTMLSelectElement>('runs').innerHTML='<option>Сценарий не рассчитан</option>';el<HTMLSelectElement>('models').innerHTML='<option>Чтение модели</option>';el<HTMLSelectElement>('scenes').innerHTML='<option value="">Выберите сцену</option>';document.querySelector('.notice')!.textContent=(DEMO?'Свой файл обрабатывается в браузере и не отправляется на сервер.':'Производная модель сохраняется в локальной базе проекта и доступна MCP.');browserRun=null;for(const url of browserUrls)URL.revokeObjectURL(url);browserUrls.length=0;for(const key of ['projects','models','runs'])el<HTMLSelectElement>(key).disabled=true;}
 const browser=browserPanel({publicDemo:DEMO,
   persistDocument:DEMO?undefined:async document=>{const target=project,restored=await saveProjectCatalog(target,document);if(target!==project)throw Error('Проект изменился');acceptDocument(restored);},
   containsSource:(sha,mode)=>sceneMembers.some(member=>sameReadSource(member.model,sha,mode))||!!model&&sameReadSource(model,sha,mode),
@@ -557,7 +584,34 @@ const browser=browserPanel({publicDemo:DEMO,
   },
   run:async(data)=>{setMode('simulate');browserRun=data;for(const url of browserUrls)URL.revokeObjectURL(url);browserUrls.length=0;el<HTMLSelectElement>('runs').innerHTML=`<option value="${esc(data.run_id)}">${esc(data.scenario.name||'Браузерный расчёт')}</option>`;await loadRun(data.run_id);el<HTMLDialogElement>('file-dialog').close();}
 });
-if(DEMO){el('calculate-current').hidden=false;el('calculate-current').onclick=()=>el<HTMLDialogElement>('file-dialog').showModal();}
+async function openRegisteredModel(docId:string) {
+  const target=project;
+  const controller=new AbortController();
+  addEventListener('pagehide',()=>controller.abort(),{once:true});
+  const query=new URLSearchParams({project_id:target,doc_id:docId});
+  const pinned=entryParams.get('source_sha256');
+  if(pinned)query.set('sha256',pinned);
+  el('file-title').textContent='Читаем модель из реестра…';
+  try{
+    const response=await fetch('/api/models/registered-original?'+query,{signal:controller.signal});
+    if(!response.ok){
+      const {error:message}=await response.json();
+      throw Error(message||'Не удалось открыть оригинал модели.');
+    }
+    const name=decodeURIComponent(response.headers.get('X-Uvyazka-Source-Name')||'');
+    if(!/\.(rvt|ifc|nwd|nwc)$/i.test(name))throw Error('Источник модели вернул неподдерживаемый формат.');
+    el('file-title').textContent=name;
+    const source=await response.blob();
+    if(target!==project||controller.signal.aborted)return;
+    if(!source.size||source.size!==Number(response.headers.get('Content-Length')))throw Error('Модель прочитана не полностью.');
+    await browser.openFile(new File([source],name,{type:'application/octet-stream'}),false);
+  }catch(e){
+    if(target===project&&!controller.signal.aborted){
+      el('file-title').textContent='Модель не открылась';
+      error(e);
+    }
+  }
+}
 type DemoExample={id:string;kind:'model'|'rvt';name:string;url?:string;sha256?:string;size?:number};
 const initialExample=new URL(location.href).searchParams.get('example');
 async function demoExamples(){
@@ -581,19 +635,18 @@ async function demoExamples(){
         browserModel=null;browserBinary=null;browserRun=null;catalogues.clear();documentPanel.set(null);closeCad();
         el<HTMLSelectElement>('projects').innerHTML='<option value="demo-a">Публичные примеры</option>';
         for(const key of ['projects','models','runs'])el<HTMLSelectElement>(key).disabled=false;
-        requestedModel=item.id;requestedRun='';await loadProject('demo-a');setMode('view');
+        requestedModel=item.id;await loadProject('demo-a');setMode('view');
         document.dispatchEvent(new CustomEvent('scene-model-changed',{detail:model}));
       }
       const url=new URL(location.href);url.searchParams.set('example',id);history.replaceState(null,'',url);
-      el('demo-status').textContent=item.kind==='rvt'?'RVT: результат и покрытие — в журнале обработки.':'Данные доступны в «Данные модели». Расчёт — в «Симуляции».';
+      el('demo-status').textContent=item.kind==='rvt'?'RVT: результат и покрытие — в журнале обработки.':'Параметры и таблицы доступны в «Данные модели».';
     }catch(e){error(e);el('demo-status').textContent=userMessage(e);}finally{picker.disabled=false;}
   }
   picker.onchange=()=>void openExample(picker.value);
   if(initialExample&&examples.some(e=>e.id===initialExample))await openExample(initialExample);
   else {if(!model&&examples[0]?.kind==='model')await loadModel(examples[0].id);picker.value=model?.model_id||examples[0]?.id||'';document.dispatchEvent(new CustomEvent('scene-model-changed',{detail:model}));}
 }
-if(entrySchedule)setMode('simulate');
-initialLoad=(async()=>{try{const r=await fetch(DEMO?'./demo/projects.json':'/api/projects?light=1');const d=await r.json();if(project==='browser-local')return;el<HTMLSelectElement>('projects').innerHTML=d.projects.map((p:{id:string;name:string})=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');project=project||d.default_project;if(project){el<HTMLSelectElement>('projects').value=project;await loadProject(project,DEMO&&!!initialExample);await demoExamples();}else error('Сначала зарегистрируйте проект или запустите uvyazka demo.');}catch(e){error(e);}})();
+initialLoad=(async()=>{try{const r=await fetch(DEMO?'./demo/projects.json':'/api/projects?light=1');const d=await r.json();if(project==='browser-local')return;el<HTMLSelectElement>('projects').innerHTML=d.projects.map((p:{id:string;name:string})=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');project=project||d.default_project;if(project){el<HTMLSelectElement>('projects').value=project;await loadProject(project,!!registeredModel||DEMO&&!!initialExample);if(registeredModel)await openRegisteredModel(registeredModel);await demoExamples();}else error('Сначала зарегистрируйте проект или запустите uvyazka demo.');}catch(e){error(e);}})();
 
 if(lesSourceTarget&&!DEMO)void initialLoad.then(()=>showLesSource(lesSourceTarget,()=>model,id=>{setMode('view');setElementVisibility([id],true);selectElement(id);viewer?.focusTargets([id]);},{
   prepareModel:async(target,signal)=>{if(project!==target.project)throw Error('Проект изменился.');const id=await sceneForSource(target,signal);if(!id)throw Error('Однозначная сохранённая сцена этой редакции не найдена.');if(signal.aborted||project!==target.project)throw Error('Открытие отменено.');await loadModel(id,()=>!signal.aborted&&project===target.project);if(signal.aborted||project!==target.project)throw Error('Открытие отменено.');el<HTMLSelectElement>('models').value=id;},

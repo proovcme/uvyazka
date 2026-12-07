@@ -17,7 +17,7 @@ PRIVATE_SUFFIXES = {
     '.env', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
     '.db', '.sqlite', '.sqlite3', '.duckdb', '.mdb', '.accdb', '.log',
     '.pdf', '.dwg', '.dxf', '.rvt', '.rfa', '.rte', '.rft', '.rnp',
-    '.doc', '.docx', '.xls', '.xlsx', '.xlsm', '.zip', '.rar', '.7z',
+    '.doc', '.docx', '.xls', '.xlsx', '.xlsm', '.mpp', '.mpt', '.mpx', '.zip', '.rar', '.7z',
     '.nwc', '.nwd', '.bcf', '.bcfzip', '.bak', '.gguf', '.safetensors',
 }
 PRIVATE_NAMES = {

@@ -24,6 +24,34 @@ def wait_expression(page,expression,timeout=300000):
         time.sleep(.15)
     raise TimeoutError(page.locator('#browser-status').inner_text())
 
+def planner_run(page, worker_asset, factor):
+    return page.evaluate('''async ({asset, factor}) => {
+      const base = new URL('.', location.href);
+      const model = window.__results.find(item => item.kind === 'imported').model;
+      window.__planner ??= new Worker(new URL(asset, base), {type: 'module'});
+      const worker = window.__planner;
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { cleanup(); reject(new Error('Planner worker timed out')); }, 300000);
+        function cleanup() {
+          clearTimeout(timer);
+          worker.removeEventListener('message', receive);
+          worker.removeEventListener('error', fail);
+        }
+        function fail(event) { cleanup(); reject(new Error(event.message || 'Planner worker failed')); }
+        function receive(event) {
+          if (event.data.job !== factor) return;
+          if (event.data.kind === 'planned' || event.data.kind === 'error') {
+            cleanup();
+            if (event.data.kind === 'planned') resolve(event.data.run);
+            else reject(new Error(event.data.message));
+          }
+        }
+        worker.addEventListener('message', receive);
+        worker.addEventListener('error', fail);
+        worker.postMessage({job: factor, base: base.href, model, capacityFactor: factor});
+      });
+    }''', {'asset':worker_asset,'factor':factor})
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url',default='http://127.0.0.1:8778/uvyazka/')
@@ -32,6 +60,10 @@ def main():
     parser.add_argument('--out',type=Path,default=ROOT/'.uvyazka-build/browser-verification')
     parser.add_argument('files',type=Path,nargs='+')
     args=parser.parse_args();args.out.mkdir(parents=True,exist_ok=True)
+    planner_assets = list((ROOT/'src/uvyazka/viewer/assets').glob('planner.worker-*.js'))
+    if len(planner_assets) != 1:
+        raise SystemExit('Build the browser bundle before checking the planner worker')
+    worker_asset = 'assets/' + planner_assets[0].name
     if args.serve:
         import threading
         from http.server import ThreadingHTTPServer
@@ -74,43 +106,25 @@ def main():
             page.locator('#theme-toggle').click()
             assert page.locator('html').get_attribute('data-theme') == 'dark'
             page.locator('#theme-toggle').click()
-            page.locator('#mode-simulate').click()
-            page.locator('#file-settings').click()
-            page.locator('#browser-plan').click()
-            wait_expression(page,"window.__results.some(x=>x.kind==='planned'||x.kind==='error')",timeout=300000)
-            planned=page.evaluate("window.__results.find(x=>x.kind==='planned')?.run || null")
-            if planned is None:
-                results.append({'file':path.name,'import':imported['statistics'],'error':page.locator('#browser-status').inner_text()});context.close();continue
+            assert page.locator('#mode-simulate').is_hidden()
+            planned=planner_run(page,worker_asset,1)
             native_scenario=build_scenario(imported,'base');native_scenario.update(project_id='browser-local',revision=1)
             expected=SimulationEngine(native_scenario).run();expected.update(project_id='browser-local',cpm=cpm(native_scenario))
             # Both independently build the scenario from the exact imported evidence.
             assert expected==planned, f'{path.name}: CPython/Pyodide discrepancy'
             assert not errors,errors
             assert all(r['method']=='GET' and r['bytes']==0 and r['url'].startswith(args.url.split('/uvyazka/')[0]) for r in requests),requests
-            page.locator('#conversion-done').wait_for(state='visible', timeout=300000)
-            page.locator('#conversion-done').click()
-            page.locator('#play').click();page.wait_for_timeout(350);page.locator('#play').click()
             assert page.locator('#error').is_hidden(),page.locator('#error').inner_text()
             # Reuse the loaded Python worker with the network disabled.
             context.set_offline(True)
-            page.locator('#file-settings').click()
-            page.locator('#browser-capacity').select_option('2')
-            page.locator('#browser-plan').click()
-            wait_expression(page,"window.__results.filter(x=>x.kind==='planned').length===2 || window.__results.some(x=>x.kind==='error')",timeout=60000)
-            offline=page.evaluate("window.__results.filter(x=>x.kind==='planned')[1]?.run || null")
-            assert offline is not None,page.locator('#browser-status').inner_text()
+            offline=planner_run(page,worker_asset,2)
             scenario2=build_scenario(imported,'base')
             for resource in scenario2['resources']:resource['capacity']*=2
             scenario2['assumptions'].append('Доступность каждого ресурса увеличена в 2 раз; производительность одной назначенной бригады не изменена')
             scenario2.update(project_id='browser-local',revision=1)
             expected2=SimulationEngine(scenario2).run();expected2.update(project_id='browser-local',cpm=cpm(scenario2))
             assert expected2==offline,f'{path.name}: offline recomputation differs'
-            page.locator('#conversion-done').wait_for(state='visible', timeout=60000)
-            page.locator('#conversion-done').click()
             context.set_offline(False)
-            page.locator('.view-options > summary').click()
-            page.locator('#site').uncheck()
-            page.locator('.view-options > summary').click()
             page.locator('#fit').click()
             page.locator('#canvas').scroll_into_view_if_needed()
             page.screenshot(path=str(args.out/(path.name+'.png')),full_page=False)

@@ -89,10 +89,14 @@ def _worker(operation, args, timeout):
     if not use_cache and not find_spec("win32com"):
         raise OutlookUnavailable("Установите дополнение Увязки outlook для чтения локального профиля.")
     request = json.dumps({"operation": operation, "args": args}, ensure_ascii=False).encode()
-    module = "uvyazka.outlook_cache" if use_cache else "uvyazka.outlook_mapi"
+    if getattr(sys, "frozen", False):
+        arguments = ["--outlook-cache-worker" if use_cache else "--outlook-mapi-worker"]
+    else:
+        module = "uvyazka.outlook_cache" if use_cache else "uvyazka.outlook_mapi"
+        arguments = ["-m", module]
     try:
         process = subprocess.run(
-            [sys.executable, "-m", module], input=request, capture_output=True,
+            [sys.executable, *arguments], input=request, capture_output=True,
             timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW, check=False,
         )
     except subprocess.TimeoutExpired as error:

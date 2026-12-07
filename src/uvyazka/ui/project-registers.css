@@ -4,6 +4,7 @@
   font-variant-numeric: tabular-nums;
 }
 .project-registers [hidden] { display: none !important; }
+.project-register-open { display: block; width: fit-content; margin: 4px 0; font-size: .82rem; text-decoration: underline; }
 .project-register-head, .project-register-query, .project-register-page {
   display: flex;
   gap: 8px;
@@ -143,6 +144,23 @@
 .project-register-related { padding-left: 20px; }
 .project-register-related li { margin-bottom: 8px; }
 .project-register-related small { color: var(--uvyazka-muted); display: block; }
+.project-linked-register { margin: 6px 0; }
+.project-linked-register summary { cursor: pointer; }
+.project-linked-register summary small { margin-left: 6px; color: var(--uvyazka-muted); }
+.project-register-settings [data-filters] { padding: 8px 12px; }
+.project-register-record-actions { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; }
+.project-register-dialog-actions { display: flex; flex: none; gap: 4px; }
+.project-linked-schedule { margin-bottom: 16px; }
+.project-linked-schedule h3 { margin: 0 0 8px; }
+.project-linked-schedule details { border: 1px solid var(--uvyazka-edge); border-radius: 6px; margin-bottom: 6px; }
+.project-linked-schedule summary { cursor: pointer; padding: 8px 10px; }
+.project-linked-schedule summary small { margin-left: 8px; color: var(--uvyazka-muted); }
+.project-linked-schedule-table { max-height: 255px; overflow: auto; }
+.project-linked-schedule-table table { width: 100%; }
+.project-linked-schedule-table th[scope="row"] { min-width: 180px; text-transform: none; }
+.project-linked-schedule-table tbody td { vertical-align: top; }
+.project-linked-schedule-table tbody td:nth-last-child(-n+2) { white-space: nowrap; }
+.project-linked-schedule-table small { display: block; color: var(--uvyazka-muted); }
 .project-register-dialog pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

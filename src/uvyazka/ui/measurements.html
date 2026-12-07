@@ -1,23 +1,23 @@
 <!doctype html>
 <html lang="ru">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Лист и измерения — Увязка</title><link rel="stylesheet" href="/measurements.css">
+<title>Лист и измерения — Увязка</title><link rel="stylesheet" href="/project-shell.css"><script defer src="/project-history.js"></script><link rel="stylesheet" href="/measurements.css">
 <script type="module" src="/measurements.js"></script></head>
 <body>
-<header class="topbar"><a id="back" class="brand" href="/">У<span>↔</span>вязка</a>
-<span class="divider"></span><strong>Лист и измерения</strong>
-<label class="project-label">Проект <select id="project" aria-label="Проект"></select></label>
-<a id="model-link" href="/simulation/">Модель и симуляция ↗</a></header>
+<header class="project-bar measurement-bar">
+<a id="back" class="project-bar-brand" href="/#home" aria-label="Увязка — главная проекта"><span class="project-bar-mark" aria-hidden="true">У</span>Увязка</a>
+<div class="project-bar-context"><label class="project-label"><span class="measurement-sr-only">Проект</span><select id="project" aria-label="Проект"></select></label></div>
+<nav class="project-bar-nav" aria-label="Представления проекта"><a id="documents-link" href="/#documents">Документы</a><a id="model-link" href="/simulation/">3D-вьювер</a><span class="project-bar-current" aria-current="page">Лист и измерения</span></nav>
+</header>
 <main class="desk">
 <aside class="sources">
-<span class="eyebrow">01 / ИСТОЧНИК</span>
-<h1>Чертёж.<br>Вид. Контур.</h1>
+<h1>Лист и измерения</h1>
 <p class="muted">Каждое число — с местом на листе и своим масштабом.</p>
 <form id="find-docs"><label for="query">Найти документ</label><div class="input-action"><input id="query" placeholder="Имя файла или шифр"><button>Найти</button></div></form>
 <label for="document">PDF проекта</label><select id="document"><option value="">Выберите PDF</option></select>
 <div class="row"><button id="prev-docs">←</button><small id="doc-count"></small><button id="next-docs">→</button></div>
 <form id="open-page" class="row"><label for="page">Страница</label><input id="page" type="number" min="1" step="1" value="1"><button>Открыть</button></form>
-<div class="section-label"><span class="eyebrow">02 / ВИДЫ</span><button id="reload" title="Получить изменения агента">Обновить</button></div>
+<div class="section-label"><h2>Виды</h2><button id="reload" title="Получить изменения агента">Обновить</button></div>
 <label for="views">Сохранённый вид</label><select id="views"><option value="">Весь лист</option></select>
 <div class="row"><button id="prev-views">←</button><small id="view-count"></small><button id="next-views">→</button></div>
 <button id="new-view" class="wide">＋ Выделить новый вид</button>

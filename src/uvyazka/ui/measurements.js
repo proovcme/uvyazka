@@ -112,7 +112,11 @@ async function refresh(){
 async function openProject(id){
   project=id;doc=view=calibration=metadata=null;docOffset=viewOffset=recordOffset=0;points=[];
   const u=new URL(location.href);u.searchParams.set('project',id);u.searchParams.delete('view');history.replaceState(null,'',u);
-  $('project').value=id;$('back').href='/?project='+encodeURIComponent(id)+'#measurements';$('model-link').href='/simulation/?project='+encodeURIComponent(id);
+  const projectQuery = new URLSearchParams({project:id});
+  $('project').value=id;
+  $('back').href='/?'+projectQuery+'#home';
+  $('documents-link').href='/?'+projectQuery+'#documents';
+  $('model-link').href='/simulation/?'+projectQuery;
   token=(await read('runtime')).write_token;
   await listDocuments();await listViews();await loadRecords();setMode('inspect');await render();
   if(pending)message('Остался запрос без подтверждения. Повторите его: ключ запроса защищает от дублей.',true);

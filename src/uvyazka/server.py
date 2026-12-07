@@ -130,7 +130,62 @@ def build_server(workspace: Workspace | None = None):
         the register's rows atomically. Use revision 0 for a new register. Source files are read-only.
         """
         from .project_registers import ProjectRegisters
+        from .meeting_work import TASKS
+        if register_id == TASKS:
+            raise ValueError("Для изменения поручений используйте propose_meeting_action и подтверждение в панели.")
         return ProjectRegisters(memory, project_id).save(register_id, title, fields, rows, group_by or [], expected_revision)
+
+    @mcp.tool(annotations=read)
+    def preview_project_batch(project_id: str, changes: dict) -> dict:
+        """Preview a batch of additions and partial updates without writing any records.
+
+        Provide reason and up to 200 operations across rows, tasks and links.
+        A row has register_id, row_id, values keyed by field ID, and optional source_path and sources.
+        A task has task_id and values using the fields of propose_meeting_action.
+        A link has left_register, left_row, right_register, right_row and basis. It can refer to
+        a row or task in the same batch. Reuse stable IDs and omit fields that should stay unchanged.
+        Show the returned before/after differences before calling apply_project_batch.
+        """
+        from .project_batch import ProjectBatch
+        return ProjectBatch(memory, project_id).preview(changes)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
+    def apply_project_batch(project_id: str, changes: dict, preview_token: str, request_id: str) -> dict:
+        """Apply the reviewed batch of rows, tasks and links in one transaction.
+
+        Pass the same changes and token from preview_project_batch. A stale token saves nothing.
+        This writes directly to the shared project registers. It does not confirm existing meeting proposals.
+        Reuse request_id only when retrying the identical apply call. No originals are modified.
+        """
+        from .project_batch import ProjectBatch
+        return ProjectBatch(memory, project_id).apply(changes, preview_token, request_id)
+
+    @mcp.tool(annotations=read)
+    def list_meeting_work(project_id: str) -> dict:
+        """List confirmed meeting actions and pending proposals. Proposals require confirmation in the dashboard."""
+        from .meeting_work import MeetingWork
+        return MeetingWork(memory, project_id).view()
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
+    def register_meeting_source(project_id: str, doc_id: str, sha256: str, topic: str = "", meeting_date: str = "",
+                                kind: str = "Протокол") -> dict:
+        """Add a registered document to Protocols. Reuse an identical source. Literal spreadsheet rows may create drafts."""
+        from .meeting_materials import MeetingMaterials
+        return MeetingMaterials(memory).register(project_id, doc_id, sha256, topic, meeting_date, kind)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True})
+    def propose_meeting_action(project_id: str, task: dict, source: dict, reason: str, request_id: str,
+                               task_id: str | None = None, task_version: str | None = None) -> dict:
+        """Queue one proposed action or update. Source needs doc_id, sha256, block (indexed page_number) and protocol_id.
+        Task needs name and may specify topic, owner, due (ISO date), status (open/waiting/review/paused/agreed/done),
+        next_action and agenda (boolean). To update a task, pass its id and version from list_meeting_work.
+        Keep uncertain owners/dates empty. Use read_evidence first. Only the dashboard can confirm or dismiss a proposal.
+        """
+        if task_id and not task_version:
+            raise ValueError("Укажите версию поручения из list_meeting_work.")
+        from .meeting_work import MeetingWork
+        return MeetingWork(memory, project_id).propose(
+            task, task_id, source, reason, request_id=request_id, task_version=task_version)
 
     @mcp.tool(annotations=read)
     def project_status(project_id: str) -> dict:
@@ -274,6 +329,8 @@ def build_server(workspace: Workspace | None = None):
     register_engineering(mcp,memory)
     from .yandex_disk import register_tools as register_yandex_disk
     register_yandex_disk(mcp)
+    from .outlook_tools import register_tools as register_outlook
+    register_outlook(mcp, memory)
     return mcp
 
 

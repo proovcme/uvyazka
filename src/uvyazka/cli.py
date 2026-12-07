@@ -37,8 +37,18 @@ def main(argv: list[str] | None = None):
     p = sub.add_parser("export-skills"); p.add_argument("destination")
     p = sub.add_parser("build-document", help="Build a project PDF from a JSON recipe or local CSV tables")
     p.add_argument("project_id"); p.add_argument("recipe", type=Path)
-    args = parser.parse_args(argv); workspace = Workspace(args.home)
+    p = sub.add_parser("transcribe", help="Transcribe a local recording with GigaAM v4")
+    p.add_argument("recording", type=Path)
+    p.add_argument("output", type=Path, help="New UTF-8 .txt file")
+    p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    args = parser.parse_args(argv)
     try:
+        if args.action == "transcribe":
+            from .transcription import transcribe
+            result = transcribe(args.recording, args.output, args.device)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        workspace = Workspace(args.home)
         if args.action == "client-config":
             print(client_config(args.client, workspace.home)); return
         if args.action == "rvt-status":

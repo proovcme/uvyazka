@@ -58,6 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
     server = build_server(Workspace(Path(directory)/'state'))
     names = {tool.name for tool in asyncio.run(server.list_tools())}
     assert {'cad_converter_status', 'convert_cad_document', 'get_cad_conversion'} <= names
+    assert {'outlook_status', 'search_outlook_mail', 'read_outlook_mail', 'prepare_outlook_import'} <= names
     assert {'list_engineering_methods','run_engineering_calculation','get_engineering_work',
             'engineering_document_schema','build_engineering_document','check_engineering_document'} <= names
     asyncio.run(server.call_tool('list_engineering_methods', {}))
@@ -71,6 +72,47 @@ with tempfile.TemporaryDirectory() as directory:
 
     async def test_official_stdio_client_and_observation(self):
         await asyncio.wait_for(self.check_protocol(), timeout=60)
+
+    async def test_project_batch_preview_and_apply_over_stdio(self):
+        from uvyazka.project_registers import ProjectRegisters
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = Workspace(root / "state")
+            source = root / "input"
+            source.mkdir()
+            workspace.create_project("shared", "Synthetic", source)
+            registers = ProjectRegisters(workspace, "shared")
+            registers.save("correspondence", "Letters", [{"id": "subject", "label": "Subject"}], [])
+            changes = {
+                "reason": "Synthetic request",
+                "rows": [{"register_id": "correspondence", "row_id": "letter", "values": {"subject": "Synthetic letter"}}],
+                "tasks": [{"task_id": "act-letter", "values": {"name": "Review letter"}}],
+                "links": [{"left_register": "meeting-actions", "left_row": "act-letter",
+                           "right_register": "correspondence", "right_row": "letter", "basis": "Source"}],
+            }
+            params = StdioServerParameters(command=sys.executable, args=["-m", "uvyazka.server"],
+                                           env={**os.environ, "UVYAZKA_HOME": str(workspace.home), "PYTHONUTF8": "1"})
+
+            async def call(session, name, args):
+                result = await session.call_tool(name, args)
+                self.assertFalse(result.isError, result)
+                return json.loads(next(c.text for c in result.content if c.type == "text"))
+
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    args = {"project_id": "shared", "changes": changes}
+                    preview = await call(session, "preview_project_batch", args)
+                    self.assertEqual(preview["counts"]["create"], 3)
+                    self.assertEqual(registers.view("correspondence")["total"], 0)
+                    receipt = await call(session, "apply_project_batch", {
+                        **args, "preview_token": preview["preview_token"], "request_id": "synthetic-batch"})
+                    self.assertEqual(receipt["written"], {"rows": 1, "tasks": 1, "links": 1})
+                    work = await call(session, "list_meeting_work", {"project_id": "shared"})
+                    self.assertEqual(work["tasks"][0]["id"], "act-letter")
+                    record = registers.record("correspondence", "letter")
+                    self.assertEqual(record["related"][0]["row_id"], "act-letter")
 
     async def test_viewer_catalogue_import_survives_mcp_restart(self):
         from test_rvt_catalog import catalogue

@@ -292,13 +292,13 @@
         ${taskLinks}
         ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
           : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
+        ${pdf ? `<p><a class="button" href="${esc(pdf)}" target="_blank" rel="noopener">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
         ${editable ? `<div data-classification>${classificationAction}<p data-classification-open-error role="alert" hidden></p></div>` : ''}
         ${dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
         <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
         ${related ? '<h3>Связанные записи</h3>'+related : ''}
         ${attachments ? '<h3>Источники</h3>' + attachments : ''}
-        ${row.source_changed ? '<p>Зарегистрированный файл отличается от версии в реестре.</p>' : ''}
-        ${pdf ? `<a href="${esc(pdf)}" target="_blank" rel="noopener">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a>` : ''}`;
+        ${row.source_changed ? '<p>Зарегистрированный файл отличается от версии в реестре.</p>' : ''}`;
       if (!dialog.open) dialog.showModal();
       document.dispatchEvent(new Event('uvyazka-history-refresh'));
       if (saved) find('edit-classification')?.focus();

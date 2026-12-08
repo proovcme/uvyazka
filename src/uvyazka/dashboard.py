@@ -206,7 +206,8 @@ def make_handler(workspace: Workspace):
                         if not 1 <= page <= len(pdf):
                             raise ValueError("Unknown PDF page")
                         p = pdf[page - 1]; scale = min(2, 2000 / max(p.rect.width, p.rect.height))
-                        return self.send(p.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"), "image/png")
+                        return self.send(p.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"), "image/png",
+                                         extra_headers={"X-Uvyazka-Page-Count": str(len(pdf))})
                 self.send({"error": "Not found"}, status=404)
             except (KeyError, ValueError) as exc:
                 self.send({"error": str(exc)}, status=400)

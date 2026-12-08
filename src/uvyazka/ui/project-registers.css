@@ -138,6 +138,9 @@
   background: var(--uvyazka-paper);
 }
 .project-register-dialog h2 { margin: 0; }
+.project-registers .project-register-pdf { width: min(1050px, calc(100% - 32px)); }
+.project-register-pdf .project-register-record-actions { align-items: center; margin: 12px 0; }
+.project-register-pdf canvas { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--uvyazka-edge); }
 .project-register-dialog dl { display: grid; grid-template-columns: minmax(100px,.4fr) minmax(0,1fr); gap: 4px 12px; }
 .project-register-dialog dt { color: var(--uvyazka-muted); }
 .project-register-dialog dd { overflow-wrap: anywhere; margin: 0; }

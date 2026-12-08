@@ -63,16 +63,28 @@
         <div class="project-register-dialog-actions"><button type="button" data-history-step="back" aria-label="Назад" title="Назад">←</button>
         <button type="button" data-history-step="forward" aria-label="Вперёд" title="Вперёд">→</button><button type="button" data-close>Закрыть</button></div></header>
         <div data-dialog-body></div>
+      </dialog>
+      <dialog class="project-register-dialog project-register-pdf" data-pdf-dialog aria-labelledby="project-register-pdf-title">
+        <header><h2 id="project-register-pdf-title">PDF</h2><button type="button" data-pdf-close>К карточке</button></header>
+        <div class="project-register-record-actions">
+          <button type="button" data-pdf-step="-1" aria-label="Предыдущая страница" disabled>←</button>
+          <button type="button" data-pdf-step="1" aria-label="Следующая страница" disabled>→</button>
+          <span data-pdf-status role="status"></span>
+          <a data-pdf-download download>Скачать PDF</a>
+        </div>
+        <canvas data-pdf-image role="img" aria-label="Страница исходного PDF" hidden></canvas>
       </dialog>`;
     host.replaceChildren(root);
     const find = name => root.querySelector(`[data-${name}]`);
     const catalog = find('catalog');
     const dialog = find('dialog');
+    const pdfDialog = find('pdf-dialog');
     const status = find('status');
     const queryInput = find('query');
     let active = '', fields = [], groups = [], visible = [], filters = [], query = '', offset = 0;
     let sortBy = '', descending = false;
     let seq = 0, page = null, applied = {};
+    let pdfPage = 1, pdfRequest;
     const savedKey = () => `uvyazka-register:${project}:${active}`;
     const filterMap = () => Object.fromEntries(filters.filter(row => row.key && row.value.trim()).map(row => [row.key,row.value]));
     const label = key => fields.find(item => item.id === key)?.label ?? key;
@@ -292,7 +304,7 @@
         ${taskLinks}
         ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
           : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
-        ${pdf ? `<p><a class="button" href="${esc(pdf)}" target="_blank" rel="noopener">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
+        ${pdf ? `<p><a class="button" data-open-pdf data-filename="${esc(row.source_path?.split('/').pop() || 'Документ.pdf')}" href="${esc(pdf)}">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
         ${editable ? `<div data-classification>${classificationAction}<p data-classification-open-error role="alert" hidden></p></div>` : ''}
         ${dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
         <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
@@ -302,6 +314,46 @@
       if (!dialog.open) dialog.showModal();
       document.dispatchEvent(new Event('uvyazka-history-refresh'));
       if (saved) find('edit-classification')?.focus();
+    }
+
+    async function showPdfPage(pageNumber) {
+      pdfRequest?.abort();
+      const request = new AbortController();
+      pdfRequest = request;
+      const status = find('pdf-status'), canvas = find('pdf-image');
+      const steps = [...pdfDialog.querySelectorAll('[data-pdf-step]')];
+      steps.forEach(button => { button.disabled = true; });
+      canvas.hidden = true;
+      status.textContent = 'Загружаем страницу…';
+      const query = new URL(find('pdf-download').href).searchParams;
+      query.set('page',pageNumber);
+      try {
+        const response = await fetch('/api/page-image?'+query,{signal:request.signal});
+        if (!response.ok) throw new Error((await response.json()).error || 'Страница недоступна');
+        const image = await createImageBitmap(await response.blob());
+        try {
+          if (request.signal.aborted || !pdfDialog.open) return;
+          canvas.width = image.width;
+          canvas.height = image.height;
+          canvas.getContext('2d').drawImage(image,0,0);
+          canvas.setAttribute('aria-label',`Страница ${pageNumber} исходного PDF`);
+          canvas.hidden = false;
+        } finally { image.close(); }
+        pdfPage = pageNumber;
+        const count = Number(response.headers.get('X-Uvyazka-Page-Count'));
+        status.textContent = `Страница ${pdfPage} из ${count}`;
+        steps[0].disabled = pdfPage <= 1;
+        steps[1].disabled = pdfPage >= count;
+        pdfDialog.scrollTop = 0;
+      } catch (error) {
+        if (!request.signal.aborted && pdfDialog.open) UvyazkaLanguage.showError(status,error);
+      }
+    }
+
+    find('pdf-close').addEventListener('click',()=>pdfDialog.close());
+    pdfDialog.addEventListener('close',()=>pdfRequest?.abort());
+    for (const button of pdfDialog.querySelectorAll('[data-pdf-step]')) {
+      button.addEventListener('click',()=>void showPdfPage(pdfPage+Number(button.dataset.pdfStep)));
     }
 
     async function editClassification(button) {
@@ -517,6 +569,20 @@
       }
     });
     root.addEventListener('click',event=>{
+      const pdfLink = event.target.closest('[data-open-pdf]');
+      if (pdfLink && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        const source = new URL(pdfLink.href);
+        const firstPage = Number(new URLSearchParams(source.hash.slice(1)).get('page')) || 1;
+        source.hash = '';
+        const download = find('pdf-download');
+        download.href = source.href;
+        download.download = pdfLink.dataset.filename;
+        pdfDialog.querySelector('h2').textContent = pdfLink.dataset.filename;
+        if (!pdfDialog.open) pdfDialog.showModal();
+        void showPdfPage(firstPage);
+        return;
+      }
       const button=event.target.closest('button');
       if (!button || button.disabled) return;
       if(button.dataset.sortColumn){

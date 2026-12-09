@@ -150,6 +150,10 @@ def make_handler(workspace: Workspace):
                         return self.send(registers.list())
                     if request.path.endswith("/record"):
                         return self.send(registers.record(q["register_id"], q["row_id"]))
+                    if request.path == "/api/project-registers/object-documents":
+                        from .project_document_navigation import object_documents
+                        return self.send(object_documents(workspace, project_id, q['object_id'], q.get('status', ''),
+                                                          int(q.get('offset', 0))))
                     if request.path.endswith("/evidence"):
                         return self.send(registers.evidence(q["register_id"],q["row_id"],int(q["source_index"])))
                     try:

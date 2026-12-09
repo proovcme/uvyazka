@@ -158,7 +158,7 @@ class ReviewWork:
             db.execute('insert into events(created_at,kind,payload) values(?,?,?)', (now(), 'review_work_saved', encode(receipt)))
         return receipt
 
-    def create(self, task_id, title, scope, units, request_id, actor='model'):
+    def create(self, task_id, title, scope, units, request_id, actor='model', object_id=None):
         def action(db, previous, raw):
             if previous:
                 raise ValueError('Task already exists; read and update it instead of replacing its inventory')
@@ -178,8 +178,18 @@ class ReviewWork:
                     raise ValueError('Each selected unit needs 1–8 source anchors')
                 inventory.append(dict(id=key, title=unit['title'], sources=[self.anchor(db, s, cache) for s in unit['sources']],
                                       state='pending', result=None, notes='', actor=actor))
-            return dict(title=raw['title'], scope=raw['scope'], units=inventory, complete_project_review=False)
-        return self.mutate(task_id, request_id, dict(title=title, scope=scope, units=units), actor, 'Create selected review scope', action)
+            item = dict(title=raw['title'], scope=raw['scope'], units=inventory, complete_project_review=False)
+            if 'object_id' in raw:
+                object_id = text(raw['object_id'], 'object_id', 250)
+                has_registers = db.execute("select 1 from sqlite_master where name='project_register_rows'").fetchone()
+                if not has_registers or not db.execute("select 1 from project_register_rows where register_id='objects' and row_id=?", (object_id,)).fetchone():
+                    raise ValueError('Объект не найден в реестре проекта')
+                item['object_id'] = object_id
+            return item
+        request = dict(title=title, scope=scope, units=units)
+        if object_id is not None:
+            request['object_id'] = object_id
+        return self.mutate(task_id, request_id, request, actor, 'Create selected review scope', action)
 
     def update(self, task_id, updates, expected_revision, request_id, reason, actor='model'):
         number(expected_revision, 'expected_revision', 1)
@@ -225,6 +235,42 @@ class ReviewWork:
             return previous
         return self.mutate(task_id, request_id, dict(updates=updates, expected_revision=expected_revision), actor, reason, action)
 
+    def conclude(self, task_id, unit_id, outcome, conclusion, expected_revision, request_id, actor='human'):
+        number(expected_revision, 'expected_revision', 1)
+        text(conclusion, 'conclusion')
+        identifier(unit_id, 'unit id')
+        if not isinstance(outcome, str) or outcome not in OUTCOMES - {'unchecked'}:
+            raise ValueError('Выберите результат проверки')
+
+        def action(db, previous, raw):
+            if not previous or previous['revision'] != raw['expected_revision']:
+                raise ValueError('Task revision conflict; reread before continuing')
+            unit = next((unit for unit in previous['units'] if unit['id'] == raw['unit_id']), None)
+            if unit is None:
+                raise ValueError('Unknown unit_id')
+            analysis_id = 'review-' + fingerprint((task_id, unit['id'], request_id))[:40]
+            related_sources = []
+            table_ids = set()
+            for source in unit['sources']:
+                link = {field: source[field] for field in ('doc_id', 'sha256', 'page_number') if field in source}
+                link['reason'] = 'Источник выбранного пункта проверки'
+                if link not in related_sources:
+                    related_sources.append(link)
+                if source.get('table_id'):
+                    table_ids.add(source['table_id'])
+            related_tables = [dict(table_id=table_id, relation='Основание', reason='Таблица выбранного пункта проверки')
+                              for table_id in sorted(table_ids)]
+            self.analyses.save(analysis_id, None, unit['title'], raw['conclusion'],
+                               {'checks': [dict(id='result', title=unit['title'], status=raw['outcome'], detail=raw['conclusion'])]},
+                               actor, 'conclusion-' + analysis_id, related_tables=related_tables,
+                               related_sources=related_sources, _db=db)
+            unit.update(state='reviewed', actor=actor, result=dict(analysis_id=analysis_id, reader=actor, revision=1, check_id='result'))
+            self.validate_result(db, unit, {}, {})
+            return previous
+
+        request = dict(unit_id=unit_id, outcome=outcome, conclusion=conclusion, expected_revision=expected_revision)
+        return self.mutate(task_id, request_id, request, actor, 'Record the conclusion of the selected unit', action)
+
     def present(self, db, task, verify, source_cache):
         result_cache, analysis_cache, units = {}, {}, []
         for original in task['units']:
@@ -257,11 +303,13 @@ class ReviewWork:
                 'next_action': dict(unit_id=next_unit['id'], action='refresh_dependencies' if next_unit['stale_reasons'] else 'read_and_check') if next_unit else None,
                 'complete_project_review': False}
 
-    def get(self, task_id=None, offset=0, limit=20, unit_offset=0, unit_limit=40, revision=None, verify_source=True, query=''):
+    def get(self, task_id=None, offset=0, limit=20, unit_offset=0, unit_limit=40, revision=None, verify_source=True, query='', object_id=None):
         number(offset, 'offset');number(limit, 'limit', 1, 50)
         number(unit_offset, 'unit_offset');number(unit_limit, 'unit_limit', 1, 100)
         if not isinstance(query, str) or len(query)>500:
             raise ValueError('Query exceeds 500 characters')
+        if object_id is not None:
+            text(object_id, 'object_id', 250)
         if revision is not None:
             number(revision, 'revision', 1)
             if task_id is None:
@@ -269,7 +317,9 @@ class ReviewWork:
         with connection(self.path, readonly=True) as db:
             if task_id is not None:
                 identifier(task_id, 'task_id')
-                row = db.execute('select payload from review_tasks where task_id=? and (? is null or revision=?) order by revision desc limit 1', (task_id, revision, revision)).fetchone()
+                row = db.execute('''select payload from review_tasks where task_id=? and (? is null or revision=?)
+                    and (? is null or json_extract(payload,'$.object_id')=?) order by revision desc limit 1''',
+                    (task_id, revision, revision, object_id, object_id)).fetchone()
                 if not row:
                     raise ValueError('Unknown review task revision in this project')
                 item = self.present(db, json.loads(row[0]), verify_source, {})
@@ -277,12 +327,20 @@ class ReviewWork:
                 item.update(head_revision=head, historical_revision=item['revision']!=head, unit_offset=unit_offset,
                             next_unit_offset=unit_offset+unit_limit if unit_offset+unit_limit<len(item['units']) else None,
                             units=item['units'][unit_offset:unit_offset+unit_limit])
+                doc_ids = {source['doc_id'] for unit in item['units'] for source in unit['sources']}
+                if doc_ids:
+                    placeholders = ','.join('?' for _ in doc_ids)
+                    documents = db.execute(f'''select doc_id,relative_path,extension,sha256,index_status,page_count
+                        from documents where doc_id in ({placeholders})''', tuple(doc_ids))
+                    item['source_documents'] = {row['doc_id']: dict(row) for row in documents}
                 return bounded(item)
             where=''' from review_tasks a where revision=(select max(revision) from review_tasks b where b.task_id=a.task_id)
-                and instr(casefold(task_id || ' ' || json_extract(payload,'$.title') || ' ' || json_extract(payload,'$.scope')),casefold(?))>0'''
-            total = db.execute('select count(*)'+where, (query,)).fetchone()[0]
+                and instr(casefold(task_id || ' ' || json_extract(payload,'$.title') || ' ' || json_extract(payload,'$.scope')),casefold(?))>0
+                and (? is null or json_extract(payload,'$.object_id')=?)'''
+            filters = (query, object_id, object_id)
+            total = db.execute('select count(*)'+where, filters).fetchone()[0]
             cache={};items=[]
-            for row in db.execute('select payload'+where+' order by task_id limit ? offset ?', (query, limit, offset)):
+            for row in db.execute('select payload'+where+' order by task_id limit ? offset ?', (*filters, limit, offset)):
                 item=self.present(db, json.loads(row[0]), verify_source, cache)
                 item.pop('units');items.append(item)
         return bounded(dict(project_id=self.project_id, items=items, total=total, next_offset=offset+limit if offset+limit<total else None))

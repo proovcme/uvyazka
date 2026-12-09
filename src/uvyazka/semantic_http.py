@@ -4,10 +4,14 @@ from .semantic_search import SemanticSearch
 
 
 def serve_get(handler,workspace,path,q):
+    if path=='/api/semantic/archive':
+        from .project_document_navigation import search_archive
+        handler.send(search_archive(workspace,q['project_id'],q.get('q',''),int(q.get('offset',0))))
+        return True
     if path not in {'/api/semantic/status','/api/semantic/search'}:return False
     service=SemanticSearch(workspace,q['project_id'])
     if path.endswith('/status'):result=service.status()
-    else:result=service.search(q.get('q',''),q.get('mode','hybrid'),int(q.get('limit',10)),q.get('doc_id'),float(q.get('min_similarity',0.72)))
+    else:result=service.search(q.get('q',''),q.get('mode','hybrid'),int(q.get('limit',10)),q.get('doc_id'),float(q.get('min_similarity',0.72)),diversify=q.get('diversify')=='1')
     handler.send(result);return True
 
 

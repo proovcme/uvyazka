@@ -259,6 +259,154 @@
 
     const classificationAction = '<button type="button" data-edit-classification>Изменить привязку и класс</button>';
 
+    function showObjectWork(container, objectId, name) {
+      const selected = new Map();
+      const route = (screen, params = {}) => '/?' + new URLSearchParams({project,...params}) + '#'+screen;
+      container.innerHTML = `<section class="project-object-work"><h3>Сверки и вопросы</h3><div data-object-tasks role="status">Читаем очередь проверок…</div>
+        <details data-create-review><summary>Начать сверку</summary>
+          <form class="project-object-review-form"><label>Вопрос для сверки<input name="title" required maxlength="300"></label>
+            <label>Что входит в проверку<textarea name="scope" required maxlength="6000"></textarea></label>
+            <p>Выберите до восьми источников из списка выше. Для PDF можно указать физическую страницу.</p>
+            <div data-selected-files></div><p data-create-error role="alert"></p>
+            <button type="submit" disabled>Создать проверку</button></form></details></section>
+        <section class="project-object-work"><h3>Документы объекта</h3>
+          <p><a href="${esc(route('search',{search_query:name}))}">Найти другие документы в архиве →</a></p>
+          <div class="project-object-counts" data-coverage role="group" aria-label="Покрытие чтения"></div>
+          <div data-files aria-live="polite">Читаем список связанных документов…</div>
+          <p data-files-error role="alert"></p><button type="button" data-more-files hidden>Показать ещё документы</button></section>`;
+      const get = selector => container.querySelector(`[data-${selector}]`);
+      const more = get('more-files');
+      const form = get('create-review').querySelector('form');
+      const submit = form.querySelector('button');
+      let filter = '', nextOffset = null, generation = 0;
+
+      function renderSelection() {
+        get('selected-files').innerHTML = [...selected.values()].map(({item,page})=>`<div>
+          <span>${esc(item.name)}</span>${item.extension==='.pdf'&&item.page_count>0 ? `<label>Страница PDF <input type="number" min="1" max="${item.page_count}" name="page-${esc(item.doc_id)}" value="${esc(page||'')}"></label>` : ''}
+          <button type="button" data-remove-source="${esc(item.doc_id)}">Убрать</button></div>`).join('');
+        submit.disabled = selected.size===0;
+      }
+
+      function fileRow(item) {
+        const href = item.register_id ? route('registers',{register:item.register_id,record:item.row_id}) : '';
+        const isPdf = item.extension==='.pdf'&&item.sha256;
+        const pdf = isPdf ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:item.doc_id,sha256:item.sha256}) + (item.source_page?'#page='+item.source_page:'') : '';
+        const meta = [item.stage,item.section,item.designation,UvyazkaLanguage.documentStatus(item.index_status)];
+        if (item.revision_status==='unconfirmed'&&isPdf) meta.push('Ревизия не подтверждена');
+        if (item.linked_by_review) meta.push('Источник сверки');
+        const folder = item.relative_path?.split('/').slice(0,-1).slice(-3).join(' / ');
+        return `<li><div>${href?`<a href="${esc(href)}">${esc(item.name)}</a>`:`<span>${esc(item.name)}</span>`}<small>${esc(meta.filter(Boolean).join(' · '))}</small>
+          ${folder ? `<small class="project-object-folder" title="${esc(item.relative_path)}">${esc(folder)}</small>` : ''}</div>
+          <div>${pdf?`<a href="${esc(pdf)}" data-open-pdf data-filename="${esc(item.name)}">PDF ↗</a>`:''}
+          ${item.doc_id&&item.sha256&&item.index_status!=='source_missing'?`<label class="project-object-pick"><input type="checkbox" data-object-source="${esc(item.doc_id)}" ${selected.has(item.doc_id)?'checked':''}> Для сверки</label>`:''}</div></li>`;
+      }
+
+      async function loadFiles(append = false) {
+        const ticket = ++generation;
+        more.disabled = true;
+        get('files-error').textContent = '';
+        if (!append) get('files').textContent = 'Читаем список связанных документов…';
+        try {
+          const data = await request('object-documents',{object_id:objectId,status:filter,offset:append?nextOffset:0});
+          if (!container.isConnected||ticket!==generation) return;
+          const options = [['','Все привязанные',data.linked],...[...Object.entries(data.counts)].sort().map(([key,count])=>[key,UvyazkaLanguage.documentStatus(key),count])];
+          if (!append) {
+            get('coverage').innerHTML = options.map(([key,label,count])=>`<button type="button" data-document-status="${esc(key)}" aria-pressed="${key===filter}">${esc(label)} <strong>${number.format(count)}</strong></button>`).join('');
+            get('files').innerHTML = '<ul class="project-object-files"></ul>' + (data.total?'':'<p>В этом отборе связанных документов пока нет.</p>');
+          }
+          get('files').querySelector('ul').insertAdjacentHTML('beforeend',data.items.map(fileRow).join(''));
+          const byId = new Map(data.items.map(item=>[item.doc_id,item]));
+          get('files').querySelectorAll('input[data-object-source]').forEach(input=>{
+            const item = byId.get(input.dataset.objectSource);
+            if (!item) return;
+            input.onchange = () => {
+              if (!input.checked) selected.delete(item.doc_id);
+              else if (selected.size<8) {
+                selected.set(item.doc_id,{item,page:item.page_count>=item.source_page?item.source_page||'':''});
+                get('create-review').open=true;
+              } else {input.checked=false;get('create-error').textContent='Выберите до восьми источников.';return;}
+              get('create-error').textContent = '';
+              renderSelection();
+            };
+          });
+          nextOffset = data.next_offset;
+          more.hidden = nextOffset==null;
+        } catch (error) {
+          if (container.isConnected&&ticket===generation) {
+            if (!append) get('files').textContent='';
+            UvyazkaLanguage.showError(get('files-error'),error,'Не удалось получить покрытие по объекту.');
+          }
+        } finally { if (ticket===generation) more.disabled=false; }
+      }
+
+      async function loadTasks() {
+        const params = new URLSearchParams({project_id:project,object_id:objectId,limit:8});
+        try {
+          const response = await fetch('/api/structure/tasks?'+params);
+          const data = await response.json();
+          if (!response.ok) throw Error(data.error);
+          if (!container.isConnected) return;
+          get('object-tasks').innerHTML = data.items.length ? `<ul class="project-object-task-list">${data.items.map(task=>{
+            const c=task.counts;
+            const link=route('structure',{structure_object:objectId,structure_task:task.task_id});
+            const details=[`${c.reviewed} из ${c.total} разобрано`,c.blocked&&`Нужны данные · ${c.blocked}`,c.needs_recheck&&`Перепроверить · ${c.needs_recheck}`,
+              task.outcomes.question&&`Вопросы · ${task.outcomes.question}`,task.outcomes.discrepancy&&`Расхождения · ${task.outcomes.discrepancy}`].filter(Boolean);
+            return `<li><a href="${esc(link)}">${esc(task.title)} →</a><small>${esc(details.join(' · '))}</small></li>`;
+          }).join('')}</ul>${data.next_offset!=null?`<p><a href="${esc(route('structure',{structure_object:objectId}))}">Все сверки объекта →</a></p>`:''}` : '<p>По объекту ещё нет сохранённых сверок.</p>';
+        } catch (error) {
+          if (container.isConnected) UvyazkaLanguage.showError(get('object-tasks'),error,'Не удалось получить сверки объекта.');
+        }
+      }
+
+      get('coverage').onclick = event => {
+        const button = event.target.closest('[data-document-status]');
+        if (!button||button.dataset.documentStatus===filter&&button.getAttribute('aria-pressed')==='true') return;
+        filter = button.dataset.documentStatus;
+        loadFiles();
+      };
+      more.onclick = () => loadFiles(true);
+      get('selected-files').oninput = event => {
+        if (event.target.name?.startsWith('page-')) selected.get(event.target.name.slice(5)).page = event.target.value;
+      };
+      get('selected-files').onclick = event => {
+        const button = event.target.closest('[data-remove-source]');
+        if (!button) return;
+        selected.delete(button.dataset.removeSource);
+        get('files').querySelectorAll('input[data-object-source]').forEach(input=>{input.checked=selected.has(input.dataset.objectSource);});
+        renderSelection();
+      };
+      let draftRequest;
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (!selected.size||submit.disabled) return;
+        const values = new FormData(form);
+        const title = values.get('title').trim(), scope = values.get('scope').trim();
+        const sources = [...selected.values()].map(({item,page})=>({doc_id:item.doc_id,sha256:item.sha256,...(page?{page_number:Number(page)}:{})}));
+        const signature = JSON.stringify([title,scope,sources]);
+        if (draftRequest?.signature!==signature) draftRequest={signature,id:crypto.randomUUID()};
+        const taskId = 'object-review-'+draftRequest.id;
+        submit.disabled=true;
+        get('create-error').textContent='';
+        try {
+          const configResponse = await fetch('/api/structure/config');
+          const config = await configResponse.json();
+          if (!configResponse.ok) throw Error(config.error);
+          if (!container.isConnected) return;
+          const response = await fetch('/api/structure/task-create?'+new URLSearchParams({project_id:project}),{
+            method:'POST',headers:{'Content-Type':'application/json','X-Uvyazka-Token':config.write_token},
+            body:JSON.stringify({task_id:taskId,object_id:objectId,title,scope,units:[{id:'review',title,sources}],request_id:draftRequest.id,actor:'human'}),
+          });
+          const data = await response.json();
+          if (!response.ok) throw Error(data.error);
+          if (container.isConnected) location.href = route('structure',{structure_object:objectId,structure_task:data.task_id});
+        } catch (error) {
+          if (container.isConnected) UvyazkaLanguage.showError(get('create-error'),error,'Не удалось создать сверку.');
+        } finally { submit.disabled=selected.size===0; }
+      };
+      loadFiles();
+      loadTasks();
+    }
+
     async function showRecord(id, saved=false, push=false) {
       const register = active;
       let picked;
@@ -290,7 +438,8 @@
       current.searchParams.set('record',id);
       if(push&&current.href!==location.href)history.pushState({uvyazkaRecord:id},'',current);
       else history.replaceState(history.state,'',current);
-      dialog.querySelector('h2').textContent = register==='objects' ? row.cells[fields.findIndex(field=>field.id==='object')] || 'Карточка объекта' : 'Карточка записи';
+      const objectName = register==='objects' ? row.cells[fields.findIndex(field=>field.id==='object')] : '';
+      dialog.querySelector('h2').textContent = register==='objects' ? objectName || 'Карточка объекта' : 'Карточка записи';
       const fieldIds = new Set(fields.map(field=>field.id));
       const review = ['file_id','review','basis','stage','object','document_kind'].every(field=>fieldIds.has(field));
       const editable = fieldIds.has('document_kind') && (register==='documents' || review);
@@ -301,6 +450,7 @@
         <a href="/api/project-schedules/source?${esc(new URLSearchParams({project_id:project,register_id:register}))}">Скачать исходный график</a></div>`;
       find('dialog-body').innerHTML = `
         ${saved ? '<p class="project-classification-feedback" role="status">Изменения сохранены.</p>' : ''}
+        ${register==='objects' ? '<div data-object-work></div>' : ''}
         ${taskLinks}
         ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
           : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
@@ -312,6 +462,7 @@
         ${attachments ? '<h3>Источники</h3>' + attachments : ''}
         ${row.source_changed ? '<p>Зарегистрированный файл отличается от версии в реестре.</p>' : ''}`;
       if (!dialog.open) dialog.showModal();
+      if (register==='objects') showObjectWork(find('object-work'),id,objectName||id);
       document.dispatchEvent(new Event('uvyazka-history-refresh'));
       if (saved) find('edit-classification')?.focus();
     }

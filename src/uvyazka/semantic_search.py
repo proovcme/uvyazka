@@ -25,6 +25,18 @@ create table if not exists semantic_meta(key text primary key,payload text);
 def key(value):return hashlib.sha256(encode(value).encode()).hexdigest()
 
 
+def _interleave_documents(items, document_id):
+    positions = {}
+
+    def occurrence(item):
+        doc_id = document_id(item)
+        position = positions.get(doc_id, 0)
+        positions[doc_id] = position + 1
+        return position
+
+    return sorted(items, key=occurrence)
+
+
 def cut(text, size):
     return text.encode('utf-8')[:size].decode('utf-8',errors='ignore')
 
@@ -171,7 +183,7 @@ class SemanticSearch:
                     processed.append(dict(segment_id=item['segment_id'],state=state,modality=item['modality']))
         return bounded(dict(processed=processed,errors=errors,requested_doc_ids=doc_ids,status=self.status()))
 
-    def _literal(self,query,limit,doc_id=None):
+    def _literal(self,query,limit,doc_id=None,*,diversify=False):
         terms=re.findall(r'\w+',query,re.UNICODE)[:20]
         if not terms:return []
         identifier=bool(re.search(r'\d',query)) and len(query.split())==1
@@ -185,9 +197,12 @@ class SemanticSearch:
                 (expression,doc_id,doc_id)).fetchall()
         results=[];seen=set();cache={}
         exact_id=re.compile(r'(?<!\w)'+re.escape(query.strip())+r'(?!\w|[./-]\w)',re.I) if identifier else None
+        # FTS treats punctuation as separators: do not equate Н-1 with Н 1 or Н-1.1.
+        if exact_id:
+            rows = [row for row in rows if exact_id.search(row['text'])]
+        if diversify:
+            rows = _interleave_documents(rows, lambda row: row['doc_id'])
         for row in rows:
-            # FTS treats punctuation as separators: do not equate Н-1 with Н 1 or Н-1.1.
-            if exact_id and not exact_id.search(row['text']):continue
             item=dict(row);item.update(modality='text',locator=json.loads(item['locator']))
             if not self._fresh(item,cache):continue
             identity=key([item['doc_id'],item['sha256'],item['parser_revision'],item['locator'],item['text']])
@@ -197,14 +212,14 @@ class SemanticSearch:
             if len(results)>=limit:break
         return results
 
-    def search(self,query,mode='hybrid',limit=10,doc_id=None,min_similarity=0.72):
+    def search(self,query,mode='hybrid',limit=10,doc_id=None,min_similarity=0.72,*,diversify=False):
         if not isinstance(query,str) or not 1<=len(query.strip())<=500:raise ValueError('Query must be 1–500 characters')
         if mode not in {'literal','semantic','hybrid'}:raise ValueError('Unknown retrieval mode')
         number(limit,'limit',1,30)
         if isinstance(min_similarity,bool) or not isinstance(min_similarity,(int,float)) or not math.isfinite(min_similarity) or not 0<=min_similarity<=1:
             raise ValueError('min_similarity must be between 0 and 1')
         if doc_id:self.workspace.source_record(self.project_id,doc_id)
-        literal=self._literal(query,limit,doc_id)
+        literal=self._literal(query,limit,doc_id,diversify=diversify)
         reason=None;semantic=[];effective=mode
         identifier=bool(re.search(r'\d',query)) and len(query.split())==1
         if mode!='literal' and identifier:effective='literal';reason='identifier_lookup_uses_exact_terms'
@@ -225,7 +240,7 @@ class SemanticSearch:
                 try:import numpy as np
                 except ImportError:np=None
                 with connection(self.path,readonly=True) as db:
-                    cursor=db.execute('''select s.id,v.vector from semantic_segments s join semantic_vectors v on s.id=v.segment_id
+                    cursor=db.execute('''select s.id,s.doc_id,v.vector from semantic_segments s join semantic_vectors v on s.id=v.segment_id
                         join documents d on d.doc_id=s.doc_id and d.sha256=s.sha256 and d.parser_revision=s.reader
                         where s.active=1 and v.space_id=? and v.state='ready' and (? is null or s.doc_id=?)''',
                         (active['space_id'],doc_id,doc_id))
@@ -237,9 +252,12 @@ class SemanticSearch:
                         else:values=[sum(a*b for a,b in zip(struct.unpack('<'+'e'*len(vector),r['vector']),vector)) for r in rows]
                         for r,score in zip(rows,values):
                             if not math.isfinite(float(score)):raise WorkerError('nonfinite_stored_vector')
-                            if score>=min_similarity:scores.append((float(score),r['id']))
+                            if score>=min_similarity:scores.append((float(score),r['id'],r['doc_id']))
                     cache={}
-                    for score,identifier in sorted(scores,key=lambda p:(-p[0],p[1])):
+                    ordered = sorted(scores, key=lambda item: (-item[0], item[1]))
+                    if diversify:
+                        ordered = _interleave_documents(ordered, lambda item: item[2])
+                    for score,identifier,_ in ordered:
                         item=json.loads(db.execute('select payload from semantic_segments where id=?',(identifier,)).fetchone()[0])
                         if not self._fresh(item,cache):continue
                         item.update(similarity=round(score,6),snippet=item.pop('text'),retrieval_kind='semantic')
@@ -257,7 +275,10 @@ class SemanticSearch:
                     identity=key([item['doc_id'],item['sha256'],item['locator'],item['snippet']])
                     if identity not in combined:combined[identity]={**item,'rank_score':0}
                     combined[identity]['rank_score']+=weight/(20+rank)
-            results=sorted(combined.values(),key=lambda x:-x['rank_score'])[:limit]
+            results=sorted(combined.values(),key=lambda x:-x['rank_score'])
+            if diversify:
+                results = _interleave_documents(results, lambda item: item['doc_id'])
+            results = results[:limit]
         return bounded(dict(project_id=self.project_id,requested_mode=mode,effective_mode=effective,fallback_reason=reason,
             results=results,status=self.status(),min_similarity=min_similarity,accepted=False,complete_project_review=False,
             warning='Retrieved fragments are candidates, not verified facts. Source hashes checked for returned results; cached coverage is not a full project review.'))

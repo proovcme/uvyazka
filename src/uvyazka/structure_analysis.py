@@ -1,4 +1,5 @@
 """Versioned model/human explanations over exact source grids, without a prescribed engineering schema."""
+from contextlib import nullcontext
 import json
 import re
 
@@ -45,7 +46,7 @@ class StructureAnalysis:
                 'freshness_method':'actual_hash' if verify_source else 'registered_hash_only','accepted':False}
 
     def save(self,analysis_id,table_id,title,summary,data,reader,request_id,expected_revision=0,
-             reason='',related_tables=None,evidence_cells=None,related_sources=None):
+             reason='',related_tables=None,evidence_cells=None,related_sources=None,*,_db=None):
         number(expected_revision,'expected_revision')
         if not isinstance(analysis_id,str) or not re.fullmatch(r'[\w.-]{1,80}',analysis_id):raise ValueError('Invalid analysis_id')
         if reader not in {'model','human'}:raise ValueError('Reader must be model or human')
@@ -69,8 +70,9 @@ class StructureAnalysis:
         request=json.loads(raw);data=request['data'];related_tables=request['related_tables'];evidence_cells=request['evidence_cells']
         related_sources=request.get('related_sources',[])
         signature=fingerprint(request)
-        with connection(self.path) as db:
-            db.execute('begin immediate')
+        with (connection(self.path) if _db is None else nullcontext(_db)) as db:
+            if _db is None:
+                db.execute('begin immediate')
             retry=db.execute('select fingerprint,payload from structure_analysis_requests where request_id=?',(request_id,)).fetchone()
             if retry:
                 if retry[0]!=signature:raise ValueError('request_id already used for a different analysis')
@@ -119,12 +121,17 @@ class StructureAnalysis:
             db.execute('insert into events(created_at,kind,payload) values(?,?,?)',(now(),'structure_analysis_saved',encode(dict(analysis_id=analysis_id,reader=reader,revision=revision+1))))
         return item
 
-    def read(self,analysis_id,verify_source=True):
+    def read(self,analysis_id,verify_source=True,*,reader=None,revision=None):
         if not isinstance(analysis_id,str) or not re.fullmatch(r'[\w.-]{1,80}',analysis_id):raise ValueError('Invalid analysis_id')
+        if reader is not None and reader not in {'model','human'}:
+            raise ValueError('Reader must be model or human')
+        if revision is not None:
+            number(revision,'revision',1)
         with connection(self.path,readonly=True) as db:
             rows=[json.loads(r[0]) for r in db.execute('''select payload from structure_analyses a
-                where analysis_id=? and revision=(select max(revision) from structure_analyses b
-                where b.analysis_id=a.analysis_id and b.reader=a.reader) order by reader''',(analysis_id,))]
+                where analysis_id=? and (? is null or reader=?) and revision=coalesce(?,
+                (select max(revision) from structure_analyses b where b.analysis_id=a.analysis_id and b.reader=a.reader))
+                order by reader''',(analysis_id,reader,reader,revision))]
         if not rows:raise ValueError('Unknown analysis in this project')
         cache={}
         return bounded(dict(project_id=self.project_id,kind='analyses',items=[self.state(r,verify_source,cache) for r in rows],total=len(rows),next_offset=None))

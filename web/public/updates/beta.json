@@ -1,11 +1,11 @@
 {
-  "version": "0.4.0-alpha.4",
-  "notes": "RVT-читатель 0.11.0, экспорт всей сцены или видимой части в IFC, обновлённые сохранение и открытие файлов. Предварительный выпуск.",
-  "pub_date": "2026-10-31T18:00:53.690356+00:00",
+  "version": "0.4.0-alpha.6",
+  "notes": "Профиль Outlook и локальные OST/PST через MCP, поручения по протоколам, реестры и графики Microsoft Project, сверка по точкам с приложенными листами PDF. После обновления перезапустите подключение MCP.",
+  "pub_date": "2026-12-15T15:09:45+00:00",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSmJOQjNtZU9ocjRlTnVyNmgrTGRmTXNuWUlvQzRMTXpEVEJES01mdUJaeVh6OXVDMnBKVDNFVVNNRHJrS0gvNFg1Yk5pK1ZCbnNSMzIyYm9oV1dKWEpnVWZuTXd6NUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzNDY5NTg4CWZpbGU60KPQstGP0LfQutCwXzAuNC4wLWFscGhhLjRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC4wLWFscGhhLjQKUmRGTnJ3Nm1Va2g2TTl5ZU1rV3ArS2N1TFRjREZ0UGNxNlAwMzZOMktwUVpnWkZQczBpMFVhc3pRdWZreVcvU3Zkd0xhUXBzdTdFUEllSGVHY3htQmc9PQo=",
-      "url": "https://github.com/proovcme/uvyazka/releases/download/v0.4.0-alpha.4/uvyazka_0.4.0-alpha.4_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSmJOQjNtZU9ocjd5cHFtdHU0bDZlZ2E5aUY3U0k3OUdmakJJNkcxeWdqdEk5OU1UYWNKS215YW5oMFZCL0dwUjJ4K1hIVHp6VzBpaE9JTnlZRDBlK2RPVFZyb2JPZXdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzQ3Mzg1CWZpbGU60KPQstGP0LfQutCwXzAuNC4wLWFscGhhLjZfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC4wLWFscGhhLjYKTC9HVXlzK25ienc5Wkl6M1ZMT3hkelRvemYwa1gwblNCdDdZZWx0Y0JuLzc1azZHcDl6VGRKeExZYWxBN1p3Q09zM2VpZGsrVUhEMTgwSm9qOWM5Qnc9PQo=",
+      "url": "https://github.com/proovcme/uvyazka/releases/download/v0.4.0-alpha.6/uvyazka_0.4.0-alpha.6_x64-setup.exe"
     }
   }
 }

@@ -150,6 +150,10 @@ def make_handler(workspace: Workspace):
                         return self.send(registers.list())
                     if request.path.endswith("/record"):
                         return self.send(registers.record(q["register_id"], q["row_id"]))
+                    if request.path == "/api/project-registers/object-documents":
+                        from .project_document_navigation import object_documents
+                        return self.send(object_documents(workspace, project_id, q['object_id'], q.get('status', ''),
+                                                          int(q.get('offset', 0))))
                     if request.path.endswith("/evidence"):
                         return self.send(registers.evidence(q["register_id"],q["row_id"],int(q["source_index"])))
                     try:
@@ -206,7 +210,8 @@ def make_handler(workspace: Workspace):
                         if not 1 <= page <= len(pdf):
                             raise ValueError("Unknown PDF page")
                         p = pdf[page - 1]; scale = min(2, 2000 / max(p.rect.width, p.rect.height))
-                        return self.send(p.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"), "image/png")
+                        return self.send(p.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"), "image/png",
+                                         extra_headers={"X-Uvyazka-Page-Count": str(len(pdf))})
                 self.send({"error": "Not found"}, status=404)
             except (KeyError, ValueError) as exc:
                 self.send({"error": str(exc)}, status=400)

@@ -304,7 +304,7 @@ class ProjectRegisters:
                     """, (register_id,row_id,register_id,row_id))
                 for item in linked:
                     values = dict(zip(_field_keys(json.loads(item["fields"])), json.loads(item["cells"])))
-                    name = next((values.get(key) for key in ("name","object","subject","file","package") if values.get(key)), item["row_id"])
+                    name = next((values.get(key) for key in ("file","name","object","subject","package") if values.get(key)), item["row_id"])
                     link = {"register_id":item["id"], "register_title":item["title"],
                             "row_id":item["row_id"], "name":name, "basis":item["basis"]}
                     if item['id'] in plan_ids:

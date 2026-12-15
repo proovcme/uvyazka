@@ -23,5 +23,12 @@ globalThis.UvyazkaLanguage = (() => {
   }
   const classLabels={DocumentElement:'Элемент по документации',IfcBuildingStorey:'Уровень',IfcSystem:'Система',IfcDistributionSystem:'Инженерная система',IfcValve:'Арматура',IfcCableSegment:'Кабель',IfcCableCarrierSegment:'Лоток или короб',IfcLightFixture:'Светильник',IfcElectricDistributionBoard:'Электрический щит',IfcSensor:'Датчик',IfcSanitaryTerminal:'Санитарный прибор',IfcWall:'Стена',IfcWallStandardCase:'Стена',IfcSlab:'Плита',IfcRoof:'Кровля',IfcDoor:'Дверь',IfcWindow:'Окно',IfcColumn:'Колонна',IfcBeam:'Балка',IfcMember:'Элемент конструкции',IfcPlate:'Пластина',IfcCurtainWall:'Витраж',IfcStair:'Лестница',IfcStairFlight:'Лестничный марш',IfcRailing:'Ограждение',IfcCovering:'Отделка',IfcFooting:'Фундамент',IfcPile:'Свая',IfcSpace:'Помещение',IfcPump:'Насос',IfcFan:'Вентилятор',IfcDuctSegment:'Воздуховод',IfcDuctFitting:'Фасонная деталь воздуховода',IfcPipeSegment:'Труба',IfcPipeFitting:'Фасонная деталь трубы',IfcFlowTerminal:'Конечное устройство',IfcFlowController:'Регулирующее устройство',IfcDistributionElement:'Инженерное оборудование',IfcBuildingElementProxy:'Элемент модели',IfcFurnishingElement:'Оборудование и мебель',FamilyInstance:'Элемент Revit',RbsDuctCurve:'Воздуховод',RbsPipeCurve:'Труба',NwdFragment:'Элемент модели',lcatfconsumer_Mesh:'Элемент модели','Pipes':'Трубы','Ducts':'Воздуховоды','Pipe Fittings':'Соединительные детали труб','Duct Fittings':'Соединительные детали воздуховодов','Generic Models':'Обобщённые модели','Mechanical Equipment':'Механическое оборудование','Air Terminals':'Воздухораспределители','Pipe Accessories':'Арматура трубопроводов','Duct Accessories':'Арматура воздуховодов','Flex Ducts':'Гибкие воздуховоды','Flex Pipes':'Гибкие трубы'};
   function displayClass(value) {const name=String(value??'').replace(/^Класс RVT:\s*/,'');return classLabels[name]??(/^(?:Ifc|DBView|Rbs|LcOa|LcOp|lcatf)/.test(name)?'Элемент модели':name||'Элемент модели');}
-  return {userMessage, rawMessage, errorHtml, showError, displayClass};
+  const documentStatuses = {
+    text_indexed:'Текст извлечён', unregistered:'В архиве, вне индекса', pending:'Ожидает чтения',
+    unsupported:'Нужен отдельный читатель', source_missing:'Источник недоступен',
+    parse_failed:'Ошибка чтения', empty_text:'Нет извлечённого текста', uploaded_rvt:'Загружена модель RVT',
+    source_changed:'Версия в реестре изменилась',
+  };
+  function documentStatus(status) { return documentStatuses[status] || 'Нужно уточнить состояние'; }
+  return {userMessage, rawMessage, errorHtml, showError, displayClass, documentStatus};
 })();

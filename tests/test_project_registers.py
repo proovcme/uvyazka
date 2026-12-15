@@ -112,6 +112,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(review["row"]["cells"][-2:], ["Уточнено вручную", "Оба блока на титуле"])
         self.assertEqual(review["row"]["sources"], [source])
         self.assertEqual({row["row_id"] for row in document["related"]}, {"A", "B"})
+        self.assertEqual(self.registers.record("objects", "A")["related"][0]["name"], "scan.pdf")
         final = classifier.read("documents", "D1")
         self.assertEqual(final["history"][0]["before"]["object"], "Архивное название")
         self.assertEqual(final["history"][0]["after"]["object_ids"], ["A", "B"])

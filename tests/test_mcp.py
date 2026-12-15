@@ -182,6 +182,10 @@ with tempfile.TemporaryDirectory() as directory:
                             report=json.loads(exported['content']);self.assertEqual(len(report['rows']),1)
                             self.assertEqual(report['rows'][0]['detail'],'');self.assertEqual(report['outcomes']['question'],1)
                             self.assertFalse(report['complete_project_review'])
+                            statement=await call(session,'export_review_report',dict(project_id=project,task_id='resume',format='html'))
+                            self.assertIn('Pump review',statement['content'])
+                            self.assertIn('Что показано в документах',statement['content'])
+                            self.assertTrue(statement['filename'].endswith('.html'))
                             await call(session,'update_review_task',dict(project_id=project,task_id='resume',updates=[dict(unit_id='pump',notes='Human continuation')],expected_revision=work['revision'],request_id='human-continuation',reason='Continue from new process',actor='human'))
             self.assertIn('model',ProjectStructure(workspace,project).read(tid)['rows'][0][1]['readings'])
 

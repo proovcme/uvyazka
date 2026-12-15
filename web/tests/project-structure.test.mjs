@@ -31,7 +31,7 @@ test('cell arithmetic is a separate read-only calculation with visible provenanc
 
 test('shared task resumes selected work with exact revision and human provenance',async()=>{
  const w=new Window({url:'http://127.0.0.1:8773/?project=a&structure_task=scope#structure'});w.document.body.innerHTML='<div id="view"></div>';
- const task={task_id:'scope',title:'Насосная',scope:'Два выбранных условия',revision:2,counts:{total:2,reviewed:1,needs_recheck:0,blocked:0},outcomes:{match:0,discrepancy:0,question:1},next_action:{unit_id:'feed',action:'read_and_check'},next_unit_offset:null,units:[{id:'feed',title:'Питание',sources:[{doc_id:'pdf',sha256:'a',page_number:4}],notes:'Прочитать схему',state:'pending',effective_state:'pending',stale_reasons:[],outcome:'unchecked',result:null}]};
+ const task={task_id:'scope',title:'Насосная',scope:'Два выбранных условия',revision:2,source_documents:{pdf:{relative_path:'test.pdf',extension:'.pdf'}},counts:{total:2,reviewed:1,needs_recheck:0,blocked:0},outcomes:{match:0,discrepancy:0,question:1},next_action:{unit_id:'feed',action:'read_and_check'},next_unit_offset:null,units:[{id:'feed',title:'Питание',sources:[{doc_id:'pdf',sha256:'a',page_number:4}],notes:'Прочитать схему',state:'pending',effective_state:'pending',stale_reasons:[],outcome:'unchecked',result:null}]};
  let saved;
  w.fetch=async(path,options={})=>{
   let data;
@@ -46,7 +46,13 @@ test('shared task resumes selected work with exact revision and human provenance
  const downloads=[...w.document.querySelectorAll('[data-report-format]')];assert.equal(downloads.length,3);
  for(const a of downloads){const u=new URL(a.href);assert.equal(u.searchParams.get('project_id'),'a');assert.equal(u.searchParams.get('task_id'),'scope');assert.equal(u.searchParams.get('revision'),'2');assert.ok(a.download.startsWith('scope-r2.'));}
  assert.match(w.document.body.textContent,/все выбранные пункты/);
- assert.equal(w.document.querySelector('a[href*=pdf]').href.endsWith('#page=4'),true);
+ for(const [attr,format] of [['data-statement','html'],['data-statement-pdf','pdf']]){
+  const url = new URL(w.document.querySelector('['+attr+']').href);
+  assert.equal(url.searchParams.get('format'), format);
+  assert.equal(url.searchParams.get('task_id'), 'scope');
+  assert.equal(url.searchParams.get('revision'), '2');
+ }
+ assert.equal(w.document.querySelector('a[href*="/api/pdf"]').href.endsWith('#page=4'),true);
  const form=w.document.querySelector('[data-task-update]');form.querySelector('[name=state]').value='working';form.querySelector('[name=notes]').value='Нашёл нужный лист';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
  assert.equal(saved.task_id,'scope');assert.equal(saved.actor,'human');assert.equal(saved.expected_revision,2);
  assert.deepEqual(saved.updates,[{unit_id:'feed',notes:'Нашёл нужный лист',state:'working'}]);

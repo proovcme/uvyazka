@@ -266,8 +266,12 @@
         <details data-create-review><summary>Начать сверку</summary>
           <form class="project-object-review-form"><label>Вопрос для сверки<input name="title" required maxlength="300"></label>
             <label>Что входит в проверку<textarea name="scope" required maxlength="6000"></textarea></label>
-            <p>Выберите до восьми источников из списка выше. Для PDF можно указать физическую страницу.</p>
-            <div data-selected-files></div><p data-create-error role="alert"></p>
+            <p>Отметьте документы в списке ниже. У каждой точки может быть до восьми источников. Для PDF укажите физические страницы через запятую.</p>
+            <ol data-review-points></ol>
+            <label>Точка на плане или участок<input name="point" maxlength="300" placeholder="Для одной точки можно оставить название проверки"></label>
+            <div data-selected-files></div>
+            <button type="button" data-add-point disabled>Добавить точку в ведомость</button>
+            <p data-create-error role="alert"></p>
             <button type="submit" disabled>Создать проверку</button></form></details></section>
         <section class="project-object-work"><h3>Документы объекта</h3>
           <p><a href="${esc(route('search',{search_query:name}))}">Найти другие документы в архиве →</a></p>
@@ -277,15 +281,55 @@
       const get = selector => container.querySelector(`[data-${selector}]`);
       const more = get('more-files');
       const form = get('create-review').querySelector('form');
-      const submit = form.querySelector('button');
+      const submit = form.querySelector('button[type="submit"]');
       let filter = '', nextOffset = null, generation = 0;
 
+      const points = [];
+      const pointTitle = form.elements.namedItem('point');
       function renderSelection() {
-        get('selected-files').innerHTML = [...selected.values()].map(({item,page})=>`<div>
-          <span>${esc(item.name)}</span>${item.extension==='.pdf'&&item.page_count>0 ? `<label>Страница PDF <input type="number" min="1" max="${item.page_count}" name="page-${esc(item.doc_id)}" value="${esc(page||'')}"></label>` : ''}
+        get('review-points').innerHTML = points.map((point,i)=>`<li><strong>${esc(point.title)}</strong>
+          <small>${esc(point.description)}</small> <button type="button" data-drop-point="${i}">Убрать точку</button></li>`).join('');
+        get('selected-files').innerHTML = [...selected.values()].map(({item,page,label})=>`<div>
+          <span>${esc(item.name)}</span>${item.extension==='.pdf'&&item.page_count>0 ? `<label>Страницы PDF (до ${item.page_count}) <input type="text" size="9" maxlength="80" name="page-${esc(item.doc_id)}" value="${esc(page||'')}"></label>` : ''}
+          <label>Обозначение <input maxlength="80" placeholder="РД, ЛАН, ИД или лист" name="label-${esc(item.doc_id)}" value="${esc(label||'')}"></label>
           <button type="button" data-remove-source="${esc(item.doc_id)}">Убрать</button></div>`).join('');
-        submit.disabled = selected.size===0;
+        get('add-point').disabled = selected.size===0;
+        submit.disabled = selected.size===0 && points.length===0;
       }
+
+      function readPoint(title) {
+        const sources = [], names = [];
+        if (!title) throw Error('Укажите точку на плане или участок.');
+        if (points.length >= 200) throw Error('В проверке может быть до 200 точек.');
+        for (const {item,page,label} of selected.values()) {
+          const value = String(page||'').trim();
+          const pages = value ? value.split(',').map(p=>p.trim()) : [null];
+          if (value && pages.some(p=>!/^\d+$/.test(p)||Number(p)<1||Number(p)>item.page_count))
+            throw Error('Проверьте номера страниц в файле '+item.name);
+          const short = label?.trim();
+          for (const n of new Set(pages.map(Number))) {
+            sources.push({doc_id:item.doc_id,sha256:item.sha256,...(n?{page_number:n}:{}),...(short?{label:short}:{})});
+            names.push((short||item.name)+(n?' · стр. '+n:''));
+          }
+        }
+        if (!sources.length || sources.length>8) throw Error('Для точки укажите от одного до восьми источников с учётом страниц.');
+        return {title,sources,description:names.join(' / ')};
+      }
+
+      get('add-point').onclick = () => {
+        try {
+          points.push(readPoint(pointTitle.value.trim()));
+          pointTitle.value = '';
+          selected.clear();
+          get('files').querySelectorAll('input[data-object-source]').forEach(input=>{input.checked=false;});
+          get('create-error').textContent = '';
+          renderSelection();
+        } catch (e) { get('create-error').textContent = e.message; }
+      };
+      get('review-points').onclick = event => {
+        const button = event.target.closest('[data-drop-point]');
+        if (button) { points.splice(Number(button.dataset.dropPoint),1); renderSelection(); }
+      };
 
       function fileRow(item) {
         const href = item.register_id ? route('registers',{register:item.register_id,record:item.row_id}) : '';
@@ -351,7 +395,8 @@
             const link=route('structure',{structure_object:objectId,structure_task:task.task_id});
             const details=[`${c.reviewed} из ${c.total} разобрано`,c.blocked&&`Нужны данные · ${c.blocked}`,c.needs_recheck&&`Перепроверить · ${c.needs_recheck}`,
               task.outcomes.question&&`Вопросы · ${task.outcomes.question}`,task.outcomes.discrepancy&&`Расхождения · ${task.outcomes.discrepancy}`].filter(Boolean);
-            return `<li><a href="${esc(link)}">${esc(task.title)} →</a><small>${esc(details.join(' · '))}</small></li>`;
+            const statement = '/api/structure/report?'+new URLSearchParams({project_id:project,task_id:task.task_id,revision:task.revision,format:'html'});
+            return `<li><a href="${esc(link)}">${esc(task.title)} →</a><small>${esc(details.join(' · '))} · <a href="${esc(statement)}" target="_blank" rel="noopener">Ведомость сверки ↗</a></small></li>`;
           }).join('')}</ul>${data.next_offset!=null?`<p><a href="${esc(route('structure',{structure_object:objectId}))}">Все сверки объекта →</a></p>`:''}` : '<p>По объекту ещё нет сохранённых сверок.</p>';
         } catch (error) {
           if (container.isConnected) UvyazkaLanguage.showError(get('object-tasks'),error,'Не удалось получить сверки объекта.');
@@ -367,6 +412,7 @@
       more.onclick = () => loadFiles(true);
       get('selected-files').oninput = event => {
         if (event.target.name?.startsWith('page-')) selected.get(event.target.name.slice(5)).page = event.target.value;
+        if (event.target.name?.startsWith('label-')) selected.get(event.target.name.slice(6)).label = event.target.value;
       };
       get('selected-files').onclick = event => {
         const button = event.target.closest('[data-remove-source]');
@@ -378,11 +424,15 @@
       let draftRequest;
       form.onsubmit = async event => {
         event.preventDefault();
-        if (!selected.size||submit.disabled) return;
+        if (submit.disabled) return;
         const values = new FormData(form);
         const title = values.get('title').trim(), scope = values.get('scope').trim();
-        const sources = [...selected.values()].map(({item,page})=>({doc_id:item.doc_id,sha256:item.sha256,...(page?{page_number:Number(page)}:{})}));
-        const signature = JSON.stringify([title,scope,sources]);
+        const pending = [...points];
+        try {
+          if (selected.size || pointTitle.value.trim()) pending.push(readPoint(pointTitle.value.trim() || (points.length ? '' : title)));
+        } catch (e) { get('create-error').textContent = e.message; return; }
+        const units = pending.map(({title,sources},i)=>({id:pending.length===1?'review':'point-'+(i+1),title,sources}));
+        const signature = JSON.stringify([title,scope,units]);
         if (draftRequest?.signature!==signature) draftRequest={signature,id:crypto.randomUUID()};
         const taskId = 'object-review-'+draftRequest.id;
         submit.disabled=true;
@@ -394,14 +444,14 @@
           if (!container.isConnected) return;
           const response = await fetch('/api/structure/task-create?'+new URLSearchParams({project_id:project}),{
             method:'POST',headers:{'Content-Type':'application/json','X-Uvyazka-Token':config.write_token},
-            body:JSON.stringify({task_id:taskId,object_id:objectId,title,scope,units:[{id:'review',title,sources}],request_id:draftRequest.id,actor:'human'}),
+            body:JSON.stringify({task_id:taskId,object_id:objectId,title,scope,units,request_id:draftRequest.id,actor:'human'}),
           });
           const data = await response.json();
           if (!response.ok) throw Error(data.error);
           if (container.isConnected) location.href = route('structure',{structure_object:objectId,structure_task:data.task_id});
         } catch (error) {
           if (container.isConnected) UvyazkaLanguage.showError(get('create-error'),error,'Не удалось создать сверку.');
-        } finally { submit.disabled=selected.size===0; }
+        } finally { submit.disabled=!selected.size && !points.length; }
       };
       loadFiles();
       loadTasks();

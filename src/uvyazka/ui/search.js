@@ -63,7 +63,7 @@ window.UvyazkaSearch = (() => {
           <section aria-label="Совпадения в содержимом"><h2 class="memory-group-heading">Совпадения в содержимом</h2>${r ? [...documents.values()].map(hits=>
             `<article class="panel memory-hit"><h3>${esc(hits[0].relative_path)}</h3>${fragment(hits[0])}
               ${hits.length>1?`<details class="memory-other-hits"><summary>Ещё фрагментов · ${hits.length-1}</summary>${hits.slice(1).map(fragment).join('')}</details>`:''}</article>`).join('') ||
-            '<p class="panel detail-info">В прочитанных источниках подходящих фрагментов нет.</p>' : UvyazkaLanguage.errorHtml(text.reason,'Поиск по содержимому не завершён.')}</section>`;
+            '<p class="panel detail-info">В прочитанных источниках подходящих фрагментов нет. Это не доказывает отсутствия сведений в проекте. Проверьте состав индекса и сканы.</p>' : UvyazkaLanguage.errorHtml(text.reason,'Поиск по содержимому не завершён.')}</section>`;
         if (files) {
           let nextOffset = files.next_offset;
           const more = $('[data-archive-more]');

@@ -58,8 +58,14 @@ class ReviewReport:
                     elif source.get('table_id'):
                         source['open_url'] = '/?' + urlencode(dict(project=work.project_id,
                             structure_table=source['table_id'])) + '#structure'
-                    if source not in sources:
-                        sources.append(source)
+                    # An analysis may repeat an anchor without its display label.
+                    if any({k:v for k,v in old.items() if k != 'label'} == source and
+                           (not anchor.get('label') or old.get('label') == anchor['label'])
+                           for old in sources):
+                        continue
+                    if anchor.get('label'):
+                        source['label'] = anchor['label']
+                    sources.append(source)
                 rows.append(dict(unit_id=unit['id'], title=unit['title'], state=unit['effective_state'],
                                  recorded_state=unit['state'], stale_reasons=unit['stale_reasons'],
                                  outcome=unit['outcome'] if unit['effective_state'] == 'reviewed' else 'unchecked',
@@ -78,8 +84,8 @@ class ReviewReport:
                             warning=WARNING, accepted=False, complete_project_review=False, rows=rows))
 
     def export(self, task_id, format='json', revision=None, panel_url=''):
-        if format not in {'json', 'csv', 'markdown'}:
-            raise ValueError('Report format must be json, csv or markdown')
+        if format not in {'json', 'csv', 'markdown', 'html'}:
+            raise ValueError('Report format must be json, csv, markdown or html')
         if panel_url:
             address = urlsplit(panel_url)
             if (address.scheme != 'http' or address.hostname not in {'localhost', '127.0.0.1'}
@@ -97,6 +103,9 @@ class ReviewReport:
         if format == 'json':
             content = json.dumps(report, ensure_ascii=False, indent=2)
             mime, extension = 'application/json', 'json'
+        elif format == 'html':
+            from .review_statement import render_html
+            content, mime, extension = render_html(report), 'text/html', 'html'
         elif format == 'csv':
             stream = io.StringIO(newline='')
             writer = csv.writer(stream, delimiter=';')
@@ -152,6 +161,8 @@ class ReviewReport:
             for label, source in registry.values():
                 lines += [f'### Источник {label}', '', esc(source['relative_path']), '',
                           'doc_id: ' + esc(source['doc_id']), 'SHA-256: ' + esc(source['sha256'])]
+                if source.get('label'):
+                    lines += ['Обозначение листа — ' + esc(source['label'])]
                 if source.get('page_number'):
                     lines += ['Физическая страница PDF: ' + str(source['page_number'])]
                 if source.get('table_id'):

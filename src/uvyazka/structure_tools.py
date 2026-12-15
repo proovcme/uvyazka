@@ -9,7 +9,8 @@ def register_tools(mcp,workspace):
 
     @mcp.tool(annotations=read)
     def export_review_report(project_id: str,task_id: str,format: str='json',revision: int | None=None,panel_url: str='') -> dict:
-        """Export every unit of one selected review task as JSON, CSV or Markdown, without approving it.
+        """Export every unit of one selected review task as JSON, CSV, Markdown or printable HTML, without approving it.
+        Use format='html' for a paired source statement with a finding and next action per point.
         Returns filename, content_type and content for the caller to save. Includes fixed scope, counts,
         source paths/hashes/locators, pinned check details, questions, blocked work and stale results.
         Uses actual hashes and a consistent task/analysis DB snapshot; no UI pagination truncation.
@@ -50,7 +51,8 @@ def register_tools(mcp,workspace):
     def create_review_task(project_id: str,task_id: str,title: str,scope: str,units: list[dict],request_id: str,actor: str='model',object_id: str | None=None) -> dict:
         """Create a bounded shared review inventory, not an autonomous model job.
         Select 1–200 units: each has id,title,sources (1–8 registered doc_id/sha256 anchors;
-        optional physical PDF page_number or table_id/row_number). All start pending.
+        optional physical PDF page_number or table_id/row_number and optional label up to 80 chars).
+        Put the plan callout in the unit title. Use notes for the next action. All start pending.
         Inventory is immutable: do not omit difficult rows or claim complete-project coverage.
         Optional object_id links the task to an existing row of the objects register.
         Describe exclusions/revision uncertainties in scope. No source files are modified."""

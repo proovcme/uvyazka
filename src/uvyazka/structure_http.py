@@ -9,8 +9,13 @@ def serve_get(handler,workspace,token,path,q):
     service=ProjectStructure(workspace,q['project_id'])
     if path=='/api/structure/report':
         from .review_report import ReviewReport
-        exported=ReviewReport(workspace,q['project_id']).export(q['task_id'],q.get('format','json'),
-                        int(q['revision']) if q.get('revision') else None,'http://'+handler.headers['Host'])
+        report = ReviewReport(workspace, q['project_id'])
+        revision = int(q['revision']) if q.get('revision') else None
+        if q.get('format') == 'pdf':
+            from .review_statement import render_pdf
+            handler.send(render_pdf(report, q['task_id'], revision), 'application/pdf')
+            return True
+        exported=report.export(q['task_id'],q.get('format','json'),revision,'http://'+handler.headers['Host'])
         handler.send(exported['content'],exported['content_type'])
     elif path=='/api/structure/calculate':
         from .structure_calculation import StructureCalculation

@@ -45,7 +45,7 @@ window.UvyazkaStructure = (() => {
       if (src.table_id) action = `<button type="button" data-table="${esc(src.table_id)}" data-table-row="${src.row_number||1}">Таблица${src.row_number?' · строка '+src.row_number:''} →</button>`;
       else if (pdf) action = `<a href="${esc(pdf)}" target="_blank" rel="noopener">PDF${src.page_number?' · страница '+src.page_number:''} ↗</a>`;
       else if (doc?.index_status==='text_indexed') action = `<button type="button" data-source="${esc(JSON.stringify(reference))}">Читать фрагмент →</button>`;
-      return `<li><span title="${esc(doc?.relative_path||'')}">${esc(name)}</span> ${action}<details><summary>Версия источника</summary><code>${esc(src.doc_id)} · ${esc(src.sha256)}</code></details></li>`;
+      return `<li>${src.label?`<strong>${esc(src.label)}</strong> · `:''}<span title="${esc(doc?.relative_path||'')}">${esc(name)}</span> ${action}<details><summary>Версия источника</summary><code>${esc(src.doc_id)} · ${esc(src.sha256)}</code></details></li>`;
     }
 
     function reviewUnit(unit, data) {
@@ -63,7 +63,7 @@ window.UvyazkaStructure = (() => {
         <ul class="structure-work-sources">${sources}</ul>
         ${result?`<button type="button" data-analysis-id="${esc(result.analysis_id)}" data-analysis-reader="${esc(result.reader)}" data-analysis-revision="${result.revision}">Открыть зафиксированный вывод · версия ${result.revision} →</button>`:''}
         <form data-task-update="${esc(unit.id)}"><label>Ход проверки<select name="state"><option value="">Сохранить текущий статус</option><option value="working">Взять в работу</option><option value="blocked">Нужны данные</option><option value="pending">Вернуть в очередь</option></select></label>
-          <label>Что выяснено / что делать дальше<textarea name="notes" maxlength="4000">${esc(unit.notes)}</textarea></label>
+          <label>Правка или действие до выпуска<textarea name="notes" maxlength="4000">${esc(unit.notes)}</textarea></label>
           ${canRebase?`<details><summary>Перепривязать источники</summary><ul class="structure-work-sources">${currentSources.join('')}</ul><label class="structure-work-inline"><input type="checkbox" name="rebase"> Я проверил указанные страницы в текущих версиях. Вернуть пункт на сверку.</label></details>`:''}
           <button type="submit">Сохранить ход проверки</button></form>
         ${unit.effective_state==='needs_recheck' && unit.stale_reasons.includes('source_changed') ? '' : `<details><summary>Зафиксировать вывод</summary><form data-conclusion="${esc(unit.id)}">
@@ -82,12 +82,17 @@ window.UvyazkaStructure = (() => {
       taskId=id;taskOffset=offset;taskData=data;analysisId='';tableId=null;selected=null;$('[data-cell]').innerHTML='';
       const c=data.counts,all=data.units,next=all.find(u=>u.id===data.next_action?.unit_id);
       const exports=['markdown','csv','json'].map(format=>`<a data-report-format="${format}" href="${url('report',{task_id:id,revision:data.revision,format})}" download="${esc(id)}-r${data.revision}.${format==='markdown'?'md':format}">${format==='markdown'?'Ведомость Markdown':format.toUpperCase()}</a>`).join(' · ');
+      const statement = format=>esc(url('report',{task_id:id,revision:data.revision,format}));
       const linkParams = new URLSearchParams({project,structure_task:id});
       if (data.object_id) linkParams.set('structure_object',data.object_id);
       $('[data-grid]').innerHTML = `<section class="structure-work">
         ${data.object_id?`<a href="${esc(objectLink(data.object_id))}">← Карточка объекта</a>`:''}
         <h3>${esc(data.title)}</h3><small>Версия ${data.revision} · ${data.actor==='human'?'Человек':'Модель'}</small><p>${esc(data.scope)}</p>
-        <a href="?${linkParams}#structure">Ссылка на эту проверку ↗</a><p>Выгрузить состав проверки · ${exports}</p>
+        <a href="?${linkParams}#structure">Ссылка на эту проверку ↗</a>
+        <p><a data-statement href="${statement('html')}" target="_blank" rel="noopener">Ведомость сверки ↗</a> ·
+          <a data-statement-pdf href="${statement('pdf')}" target="_blank" rel="noopener">PDF с листами источников ↗</a></p>
+        <small>Ведомость включает все выбранные пункты сохранённой версии. В PDF добавляются только выбранные страницы из проверенных файлов.</small>
+        <p>Выгрузить состав проверки · ${exports}</p>
         <p class="structure-work-count"><strong>Разобрано ${c.reviewed} из ${c.total}</strong> · перепроверить ${c.needs_recheck} · нужны данные ${c.blocked}</p>
         <p>Совпадений ${data.outcomes.match} · расхождений ${data.outcomes.discrepancy} · вопросов ${data.outcomes.question}</p>
         ${next?`<p class="detail-info">Следующий пункт · ${esc(next.title)}</p>`:''}${all.map(unit=>reviewUnit(unit,data)).join('')}

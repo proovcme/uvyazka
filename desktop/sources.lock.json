@@ -22,5 +22,11 @@
     "url": "https://codeload.github.com/Open-Cascade-SAS/OCCT/tar.gz/refs/tags/V7_8_1",
     "sha256": "7321af48c34dc253bf8aae3f0430e8cb10976961d534d8509e72516978aa82f5",
     "size": 48432051
+  },
+  {
+    "name": "libpff_python-20261030.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/e9/9a/9aec96da044c46c0c57ac48cd26468aa1b6af5936ff22522387057c168cd/libpff_python-20261030.tar.gz",
+    "sha256": "4c8ac02a2df557feddb367a1e06086ea1e206520a69c95559aeefd6d02a6a059",
+    "size": 2153662
   }
 ]

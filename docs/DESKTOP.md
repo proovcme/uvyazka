@@ -35,6 +35,20 @@ Node.js или Rust. В сборку входят локальные читат�
 доступный Tesseract с языками; для необязательного поиска по смыслу — DigUp worker
 и веса. Эти внешние программы и веса не выдаются за часть установщика.
 
+## Переписка из классического Outlook
+
+В Windows-сборке 0.4.0-alpha.6 есть поддержка профиля Outlook через MAPI
+и локального кэша OST/PST. После обновления перезапустите подключение MCP
+в клиенте. Проверьте, что он запускает установленный `uvyazka-core.exe --mcp`.
+Установка Desktop не меняет отдельный сервер, запущенный из исходников.
+
+Сначала запросите `outlook_status(backend="profile")` и
+`outlook_status(backend="cache")`. Это проверка доступных хранилищ без чтения
+писем. Для профиля нужен настроенный классический Outlook, а поиск в кэше
+ограничен файлами в `%LOCALAPPDATA%\Microsoft\Outlook`.
+При подготовке импорта копии выбранных писем и вложения сохраняются в папке
+проекта до записи в реестр. [Поиск, выбор и импорт](PROJECT_INTAKE.md#письма-из-outlook).
+
 ## Обновления
 
 Для первой установки из LES подготовлен [машинный контракт и команда](LES_INSTALLATION.md).
@@ -66,7 +80,7 @@ Node.js или Rust. В сборку входят локальные читат�
 Зависимости фиксируются в uv.lock, package-lock.json и Cargo.lock.
 
 ```powershell
-uv sync --extra all --extra authoring
+uv sync --locked --extra all --extra authoring --extra outlook-cache
 uv pip install PyInstaller==6.22.3 pyinstaller-hooks-contrib==2026.9
 npm --prefix web ci
 npm --prefix integrations/cad-viewer ci
@@ -79,6 +93,7 @@ npm --prefix web run build
 uv run python tools/fetch_desktop_sources.py
 # Сборщик использует только согласованный Git index; новые файлы нужно stage.
 uv run python tools/build_desktop_core.py
+uv run python tools/check_desktop_core.py
 npm --prefix desktop run build
 ```
 

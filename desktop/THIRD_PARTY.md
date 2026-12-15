@@ -18,6 +18,7 @@ Apache-2.0 отдельных исходных файлов не отменяе�
 | PyMuPDF 1.28.2 и MuPDF 1.28.2 | AGPL-3.0 | Два зафиксированных архива, инструкции внутри PyMuPDF |
 | IfcOpenShell 0.9.0.post1, b5e509b | LGPL-3.0-or-later | Зафиксированный исходный архив, `win/build-all.cmd` и `win/build-deps.cmd` |
 | Open CASCADE 7.8.1 | LGPL-2.1 с исключением OCCT | Зафиксированный исходный архив; DLL можно заменить совместимой собственной сборкой |
+| libpff-python 20261030 | LGPL-3.0-or-later | Чтение локальных OST/PST через pypff. Исходный архив `libpff_python-20261030.tar.gz` приложен к выпуску. |
 | rvt-rs и адаптеры Увязки | Apache-2.0 | `integrations/rvt-rs`, `rvt-metadata-reader`, `rvt-browser-bridge` |
 | mini-racer 0.14.1 / V8 | ISC / BSD и уведомления V8 | Встроенный локальный движок общего табличного ядра; лицензии Python-пакета и V8 входят в каталог `uvyazka-runtime/licenses` |
 | DWG-приложение / LibreDWG | GPL-3.0-or-later | Отдельное iframe-приложение; архивы исходников, патч и lock-файл вложены в `viewer/cad/sources` |

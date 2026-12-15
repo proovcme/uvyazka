@@ -46,6 +46,11 @@ def main():
     workspace=Workspace(args.home)
     if args.self_check:
         import ifcopenshell,numpy,pymupdf,openpyxl,docx,xlrd,mcp
+        # Check the shipped readers without logging into a profile or opening any mail.
+        from importlib.util import find_spec
+        import pypff, win32timezone
+        if find_spec('win32com.mapi.mapi') is None or not pypff.get_version():
+            raise RuntimeError('Missing Outlook MAPI or OST/PST reader')
         from uvyazka.construction.clashes import REVISION
         from uvyazka.construction.model_tables import compute,engine_sha
         compute('describe',{})

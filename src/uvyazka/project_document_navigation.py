@@ -19,10 +19,11 @@ def _register_fields(db, register_id):
 def _source(row, fields):
     cells = dict(zip(fields, json.loads(row['cells']))) if row['cells'] is not None else {}
     path = row['relative_path']
-    source = next((entry for entry in json.loads(row['sources'] or '[]') if path and entry.get('path') == path), {})
-    pinned_hash = source.get('sha256')
+    sources = [entry for entry in json.loads(row['sources'] or '[]') if path and entry.get('path') == path]
+    pins = {entry['sha256'] for entry in sources if entry.get('sha256')}
+    pinned_hash = next(iter(pins), None)
     doc_id = row['doc_id']
-    changed = bool(doc_id and pinned_hash and pinned_hash != row['sha256'])
+    changed = len(pins) > 1 or bool(doc_id and pinned_hash and pinned_hash != row['sha256'])
     status = 'source_changed' if changed else (row['index_status'] or 'unregistered')
     return dict(register_id=row['register_id'], row_id=row['row_id'], relative_path=path,
                 name=str(cells.get('file') or (PurePosixPath(path).name if path else row['row_id'])),
@@ -30,7 +31,9 @@ def _source(row, fields):
                 section=cells.get('section'), revision_status=row['revision_status'],
                 index_status=status, doc_id=None if changed else doc_id, sha256=None if changed else row['sha256'],
                 extension=row['extension'], page_count=row['page_count'],
-                source_page=source.get('page'))
+                scope_status=cells.get('scope_status'),
+                pinned_sha256=None if changed else pinned_hash,
+                source_page=next((s['page'] for s in sources if type(s.get('page')) is int and s['page']>0), None))
 
 
 _DOCUMENT_COLUMNS = 'd.doc_id,d.sha256,d.extension,d.index_status,d.revision_status,d.page_count'
@@ -75,8 +78,7 @@ def search_archive(workspace, project_id, query, offset=0, limit=20):
     return dict(items=items, total=len(matches), next_offset=offset+limit if offset+limit<len(matches) else None)
 
 
-def object_documents(workspace, project_id, object_id, status='', offset=0, limit=20):
-    number(offset, 'offset'); number(limit, 'limit', 1, 50)
+def object_document_items(workspace, project_id, object_id, *, include_models=False):
     with connection(workspace.db_path(project_id), readonly=True) as db:
         db.execute('begin')
         if not _register_fields(db, 'objects') or not db.execute(
@@ -107,20 +109,53 @@ def object_documents(workspace, project_id, object_id, status='', offset=0, limi
             for row in rows:
                 item = _source(row, fields)
                 items.setdefault(item['relative_path'] or (item['register_id'], item['row_id']), item)
+        if include_models and has_links:
+            model_fields = _register_fields(db, 'bim-models')
+            rows = db.execute(f'''select r.register_id,r.row_id,r.cells,r.sources,r.source_path as relative_path,{_DOCUMENT_COLUMNS}
+                from project_register_links e join project_register_rows r on r.register_id=e.left_register and r.row_id=e.left_row
+                left join documents d on d.relative_path=r.source_path
+                where e.left_register='bim-models' and e.right_register='objects' and e.right_row=?''', (object_id,))
+            for row in rows:
+                item = _source(row, model_fields)
+                key = item['relative_path'] or (item['register_id'], item['row_id'])
+                items.setdefault(key, item)['model_id'] = item['row_id']
         if db.execute("select 1 from sqlite_master where name='review_tasks'").fetchone():
-            rows = db.execute(f'''select null as register_id,null as row_id,null as cells,null as sources,d.relative_path,{_DOCUMENT_COLUMNS}
+            rows = db.execute(f'''select r.register_id,r.row_id,r.cells,r.sources,d.relative_path,{_DOCUMENT_COLUMNS},
+                    refs.page,refs.hash
                 from documents d join (
-                    select distinct json_extract(s.value,'$.doc_id') as doc_id
+                    select distinct json_extract(s.value,'$.doc_id') as doc_id,
+                        json_extract(s.value,'$.page_number') as page, json_extract(s.value,'$.sha256') as hash
                     from review_tasks t join json_each(t.payload,'$.units') u join json_each(u.value,'$.sources') s
                     where json_extract(t.payload,'$.object_id')=? and t.revision=(
                         select max(head.revision) from review_tasks head where head.task_id=t.task_id)
-                ) refs on d.doc_id=refs.doc_id''', (object_id,))
+                ) refs on d.doc_id=refs.doc_id
+                left join project_register_rows r on r.register_id='documents' and r.source_path=d.relative_path
+                order by refs.page,r.position''', (object_id,))
             for row in rows:
-                item = _source(row, [])
-                item['linked_by_review'] = True
-                items.setdefault(item['relative_path'], item)
-    counts = Counter(item['index_status'] for item in items.values())
-    selected = [item for item in items.values() if not status or item['index_status']==status]
+                item = _source(row, fields)
+                previous = items.get(item['relative_path'])
+                if row['hash'] and row['hash'] != row['sha256']:
+                    if previous is None:
+                        item.update(doc_id=None,sha256=None,index_status='source_changed',linked_by_review=True)
+                        items[item['relative_path']] = item
+                    continue
+                if previous is not None and not (previous.get('linked_by_review') and previous['index_status']=='source_changed'):
+                    item = previous
+                else:
+                    item['linked_by_review'] = True
+                if type(row['page']) is int and row['page']>0 and item['sha256']:
+                    pages = item.setdefault('review_pages', [])
+                    if row['page'] not in pages:
+                        pages.append(row['page'])
+                items[item['relative_path']] = item
+    return list(items.values())
+
+
+def object_documents(workspace, project_id, object_id, status='', offset=0, limit=20):
+    number(offset, 'offset'); number(limit, 'limit', 1, 50)
+    items = object_document_items(workspace, project_id, object_id)
+    counts = Counter(item['index_status'] for item in items)
+    selected = [item for item in items if not status or item['index_status']==status]
     selected.sort(key=lambda item: (item['stage'] not in {'ПД', 'РД'}, not item['name'].casefold().endswith('.pdf'),
                                     str(item['stage'] or ''), item['name'].casefold()))
     return dict(items=selected[offset:offset+limit], counts=dict(counts), linked=len(items), total=len(selected),

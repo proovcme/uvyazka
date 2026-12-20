@@ -10,6 +10,7 @@
   const shortcuts = [
     ['documents','Архив документов'],['protocols','Протоколы'],['organizations','Организации'],
     ['contacts','Контакт-листы'],['budget','Бюджет проекта'],['budget-execution','Исполнение бюджета'],
+    ['design-materials','Материалы и ссылки по дизайну'],
   ];
   const coordination = [
     ['explanations','Экспликации'],['documentation-coordination','Увязка ПД, РД и моделей'],
@@ -52,7 +53,17 @@
     const linked = coordination.filter(([id])=>registers.has(id));
     const root = document.createElement('div');
     root.className = 'project-home';
+    if(window.uvTeam){
+      root.innerHTML=`<div class="project-home-grid">${[['site-plan','Генплан'],['participants','Участники'],['work','Дела и совещания'],['registers','Реестры'],['sharing','Обсуждение и профиль']].map(([key,title])=>
+        `<section class="project-home-card"><h2><a href="#${key}">${title} ↗</a></h2></section>`).join('')}</div>`;
+      host.replaceChildren(root);return;
+    }
     root.innerHTML = `
+      ${registers.has('site-plan')||registers.has('organizations')?`<nav class="diagram-shortcuts" aria-label="Схемы проекта">
+        ${registers.has('site-plan')?'<a href="#site-plan">Генплан ↗</a>':''}
+        ${registers.has('organizations')?'<a href="#participants">Участники ↗</a>':''}
+        ${registers.has('design-responsibilities')?`<a href="${escape(registerLink(project,'design-responsibilities'))}">Дизайн</a>`:''}
+        <a href="#sharing">Совместная работа</a></nav>`:''}
       ${primary.length?`<div class="project-home-grid">${primary.map(section=>`
         <section class="project-home-card">
           <h2><a href="${escape(registerLink(project,section.id))}"><span>${section.name}</span>

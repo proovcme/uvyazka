@@ -34,6 +34,10 @@ def main(argv: list[str] | None = None):
     p = sub.add_parser("search"); p.add_argument("project_id"); p.add_argument("query")
     p = sub.add_parser("client-config"); p.add_argument("client", choices=["codex", "claude-desktop", "gemini-cli"])
     p = sub.add_parser("dashboard"); p.add_argument("--port", type=int, default=8772)
+    p = sub.add_parser("team", help="Project web access with individual logins on loopback")
+    p.add_argument("project_id")
+    p.add_argument("--port", type=int, default=8773)
+    p.add_argument("--origin", help="HTTPS site of the project reverse proxy")
     p = sub.add_parser("export-skills"); p.add_argument("destination")
     p = sub.add_parser("build-document", help="Build a project PDF from a JSON recipe or local CSV tables")
     p.add_argument("project_id"); p.add_argument("recipe", type=Path)
@@ -104,6 +108,9 @@ def main(argv: list[str] | None = None):
             result = create_demo(workspace)
             from .construction.demo import create_engineering_demo
             create_engineering_demo(workspace)
+        elif args.action == "team":
+            from .team_http import serve
+            serve(workspace, args.project_id, args.port, args.origin); return
         elif args.action == "dashboard":
             from .dashboard import serve
             serve(workspace, args.port); return

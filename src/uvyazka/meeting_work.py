@@ -173,7 +173,7 @@ class MeetingWork:
             raise MeetingConflict("Указанный блок источника недоступен. Обновите протокол.")
         return dict(source, path=doc["relative_path"], parser=doc["parser_revision"], locator=json.loads(block[0]))
 
-    def propose(self, task, task_id=None, source=None, reason="", origin="assistant", request_id=None, task_version=None):
+    def propose(self, task, task_id=None, source=None, reason="", origin="assistant", request_id=None, task_version=None, *, actor=None):
         values = _task_values(task)
         if not isinstance(reason, str) or len(reason) > 2000 or origin not in {"assistant", "human", "protocol"}:
             raise ValueError("Укажите основание изменения длиной до 2 000 символов.")
@@ -203,11 +203,13 @@ class MeetingWork:
                 raise ValueError("Для предложения по протоколу требуется ссылка на исходный пункт.")
             payload = dict(task_id=task_id or new_id, before=before, after=values, source=anchor,
                            reason=reason, origin=origin)
+            if actor:
+                payload["proposed_by"] = actor
             db.execute("insert into meeting_proposals values(?,?, 'pending',?,?,null)",
                        (proposal_id, payload["task_id"], encode(payload), now()))
             return {"id": proposal_id, "task_id": payload["task_id"], "state": "pending"}
 
-    def decide(self, proposal_id, decision, task=None):
+    def decide(self, proposal_id, decision, task=None, *, actor=None):
         if decision not in {"accepted", "dismissed"}:
             raise ValueError("Выберите подтверждение или отклонение.")
         edited = _task_values(task) if task is not None and decision == "accepted" else None
@@ -248,6 +250,8 @@ class MeetingWork:
                     db.execute("insert into project_register_links values(?,?,?,?,?) on conflict do nothing",
                                (TASKS, row["task_id"], PROTOCOLS, anchor["protocol_id"], file_ref["note"]))
                 save_confirmed_task(db, row["task_id"], payload["after"], sources)
+            if actor:
+                payload["decided_by"] = actor
             db.execute("update meeting_proposals set state=?,payload=?,decided_at=? where id=?",
                        (decision, encode(payload), now(), proposal_id))
             return {"id": proposal_id, "task_id": row["task_id"], "state": decision}

@@ -304,14 +304,36 @@ class ProjectRegisters:
                     """, (register_id,row_id,register_id,row_id))
                 for item in linked:
                     values = dict(zip(_field_keys(json.loads(item["fields"])), json.loads(item["cells"])))
-                    name = next((values.get(key) for key in ("file","name","object","subject","package") if values.get(key)), item["row_id"])
+                    name = next((values.get(key) for key in ("file","name","object","subject","package","zone") if values.get(key)), item["row_id"])
                     link = {"register_id":item["id"], "register_title":item["title"],
                             "row_id":item["row_id"], "name":name, "basis":item["basis"]}
                     if item['id'] in plan_ids:
                         link['schedule'] = {key:values.get(key) for key in
                                             ('wbs','start','finish','kind','stage','design_stage','work_stage','coordination_status')}
                     links.append(link)
-        return {"register":card, "row":rows[0], "related":links, "plan_task_position":plan}
+            object_ids = {link["row_id"] for link in links if link["register_id"]=="objects"}
+            if register_id == "objects":
+                object_ids.add(row_id)
+            if register_id in {"documents", "design", "bim-models", "site-plan"}:
+                values = dict(zip(_field_keys(card["fields"]), rows[0]["cells"]))
+                if isinstance(values.get("object_id"), str):
+                    object_ids.add(values["object_id"])
+                if rows[0]["doc_id"] and "review_tasks" in tables:
+                    object_ids.update(r[0] for r in db.execute("""
+                        select distinct json_extract(t.payload,'$.object_id') from review_tasks t
+                        join json_each(t.payload,'$.units') u join json_each(u.value,'$.sources') s
+                        where json_extract(s.value,'$.doc_id')=? and json_extract(s.value,'$.sha256')=?
+                        and t.revision=(select max(h.revision) from review_tasks h where h.task_id=t.task_id)
+                        """, (rows[0]["doc_id"],rows[0]["sha256"])))
+            plan_objects = []
+            if object_ids:
+                for obj in db.execute("""select r.row_id,r.cells,v.fields from project_register_rows r
+                        join project_registers v on r.register_id=v.id where r.register_id='objects' order by r.position"""):
+                    if obj[0] in object_ids:
+                        values = dict(zip(_field_keys(json.loads(obj[2])), json.loads(obj[1])))
+                        plan_objects.append(dict(id=obj[0], name=values.get("object") or obj[0]))
+        return {"register":card, "row":rows[0], "related":links, "plan_task_position":plan,
+                "plan_objects":plan_objects}
 
     def evidence(self, register_id, row_id, source_index):
         record = self.record(register_id, row_id)

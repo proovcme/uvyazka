@@ -454,7 +454,7 @@
         } finally { submit.disabled=!selected.size && !points.length; }
       };
       loadFiles();
-      loadTasks();
+      if (!window.uvTeam) loadTasks();
     }
 
     async function showRecord(id, saved=false, push=false) {
@@ -492,22 +492,34 @@
       dialog.querySelector('h2').textContent = register==='objects' ? objectName || 'Карточка объекта' : 'Карточка записи';
       const fieldIds = new Set(fields.map(field=>field.id));
       const review = ['file_id','review','basis','stage','object','document_kind'].every(field=>fieldIds.has(field));
-      const editable = fieldIds.has('document_kind') && (register==='documents' || review);
-      const viewer = register==='bim-models' ? modelViewerLink(row) : '';
+      const editable = !window.uvTeam && fieldIds.has('document_kind') && (register==='documents' || review);
+      const viewer = register==='bim-models' && !window.uvTeam ? modelViewerLink(row) : '';
       const planTask = picked.plan_task_position;
-      const taskLinks = planTask==null ? '' : `<div class="project-register-record-actions">
+      const positions = picked.plan_objects??picked.related.filter(l=>l.register_id==='objects')
+        .map(l=>({id:l.row_id,name:l.name}));
+      if(!picked.plan_objects){
+        const key=register==='objects'?id:row.cells[fields.findIndex(f=>f.id==='object_id')];
+        if(key&&!positions.some(o=>o.id===key))positions.push({id:key,name:row.cells[fields.findIndex(f=>f.id==='object')]||'Объект'});
+      }
+      const onPlan = positions.map(obj=>{
+        const href='/?'+new URLSearchParams({project,pick:obj.id})+'#site-plan';
+        return '<a class="button" href="'+esc(href)+'">Генплан · '+esc(obj.name)+' ↗</a>';
+      }).join(' ');
+      const taskLinks = planTask==null || window.uvTeam ? '' : `<div class="project-register-record-actions">
         <a href="/?${esc(new URLSearchParams({project,plan:register,task:id,task_position:planTask}))}#schedule">Показать задачу в графике →</a>
         <a href="/api/project-schedules/source?${esc(new URLSearchParams({project_id:project,register_id:register}))}">Скачать исходный график</a></div>`;
       find('dialog-body').innerHTML = `
         ${saved ? '<p class="project-classification-feedback" role="status">Изменения сохранены.</p>' : ''}
+        ${onPlan ? '<div class="project-register-record-actions">'+onPlan+'</div>' : ''}
         ${register==='objects' ? '<div data-object-work></div>' : ''}
         ${taskLinks}
         ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
           : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
         ${pdf ? `<p><a class="button" data-open-pdf data-filename="${esc(row.source_path?.split('/').pop() || 'Документ.pdf')}" href="${esc(pdf)}">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
         ${editable ? `<div data-classification>${classificationAction}<p data-classification-open-error role="alert" hidden></p></div>` : ''}
-        ${dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
-        <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+        ${window.uvTeam?'':dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
+        <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${/^https:\/\/[^\s]+$/i.test(value)
+          ? `<a href="${esc(value)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>` : esc(value)}</dd>`).join('')}</dl>
         ${related ? '<h3>Связанные записи</h3>'+related : ''}
         ${attachments ? '<h3>Источники</h3>' + attachments : ''}
         ${row.source_changed ? '<p>Зарегистрированный файл отличается от версии в реестре.</p>' : ''}`;

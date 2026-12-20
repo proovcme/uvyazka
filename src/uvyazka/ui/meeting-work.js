@@ -77,6 +77,7 @@
       return `<article class="meeting-proposal"><div class="meeting-subject"><small>${before ? 'Изменение' : 'Новое поручение'}${after.topic ? ' · ' + escape(after.topic) : ''}</small>
         <h2>${escape(after.name)}</h2>${summary ? `<p>${escape(summary)}</p>` : ''}
         ${after.next_action ? `<p>${escape(after.next_action)}</p>` : ''}
+        ${proposal.proposed_by ? `<small>${escape(proposal.proposed_by)}</small>` : ''}
         ${proposal.reason ? `<p class="meeting-reason">${escape(proposal.reason)}</p>` : ''}
         <div class="meeting-source">${sourceLinks(source)}</div></div><div class="meeting-decisions">
         <button type="button" data-accept="${id}" class="meeting-primary">Подтвердить</button>
@@ -234,6 +235,8 @@
       openDialog(task.name, `<div class="meeting-history">${result.items.map(entry => {
         const changed = Object.keys(fields).filter(key => entry.before && entry.before[key] !== entry.after[key]);
         return `<article><small>${escape(entry.decided_at.slice(0,10))}</small><p>${changed.map(key => `${fields[key]}: ${escape(display(key,entry.before[key]))} → ${escape(display(key,entry.after[key]))}`).join('<br>') || 'Поручение добавлено'}</p>
+          ${entry.decided_by ? `<strong>${escape(entry.decided_by)}</strong>` : ''}
+          ${entry.proposed_by && entry.proposed_by!==entry.decided_by ? `<p>Предложил(а) ${escape(entry.proposed_by)}</p>` : ''}
           ${entry.reason ? `<p>${escape(entry.reason)}</p>` : ''}<div class="meeting-source">${sourceLinks(entry.source)}</div></article>`;
       }).join('') || '<p>История пока пуста.</p>'}</div>`);
     }
@@ -258,6 +261,7 @@
           dialog.querySelector('textarea').select();
         }
       }
+      else if (data.edit && window.uvTeam?.role==='reader') await history(data.edit);
       else if (data.edit) taskForm(snapshot.tasks.find(item => item.id === data.edit));
       else if (data.amend) {
         const proposal = snapshot.proposals.find(item => item.id === data.amend);
@@ -279,6 +283,14 @@
     owner.addEventListener('change',paint);
     try { [runtime] = await Promise.all([request(path('/api/meetings/runtime')), refresh()]); }
     catch (error) { feedback(error.message,true); find('.meeting-rows').textContent = ''; }
+    if(window.uvTeam){
+      const update=async()=>{
+        if(!root.isConnected)return;
+        if(!document.hidden&&!dialog.open)try{await refresh()}catch(e){feedback(e.message,true);return}
+        setTimeout(update,20000);
+      };
+      setTimeout(update,20000);
+    }
   }
   window.UvyazkaMeetingWork = {mount};
 })();

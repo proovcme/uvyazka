@@ -8,6 +8,7 @@ import pytest
 from uvyazka.core import Workspace, connection
 from uvyazka.ingest import scan
 from uvyazka.project_document_navigation import object_documents, search_archive
+from uvyazka.project_library import library
 from uvyazka.project_registers import ProjectRegisters
 from uvyazka.review_work import ReviewWork
 from uvyazka.semantic_search import SemanticSearch
@@ -71,6 +72,12 @@ def test_archive_search_and_review_from_an_object(test_root):
     sources_from_review = [item['name'] for item in object_documents(workspace, 'p', 'plant')['items']
                            if item.get('linked_by_review')]
     assert sources_from_review == ['design-annex.pdf']
+    files = {f["name"]:f for f in library(workspace,"p","plant")["items"]}
+    assert files["design.pdf"]["review_pages"] == [1]
+    assert files["design.pdf"]["pdf"] == "original"
+    assert "pdf" not in files["working.pdf"]
+    assert register.record("documents","working")["plan_objects"] == [{"id":"plant","name":"Cooling plant"}]
+    assert register.record("documents","main")["plan_objects"] == [{"id":"plant","name":"Cooling plant"}]
     args = ('task', 'check', 'question', 'Need working drawing.', 1, 'complete-review')
     with patch.object(work, 'validate_result', side_effect=ValueError('forced rollback')):
         with pytest.raises(ValueError, match='forced rollback'):

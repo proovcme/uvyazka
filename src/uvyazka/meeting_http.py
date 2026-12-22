@@ -44,9 +44,9 @@ def post(handler, materials, path, query):
         if action == "register":
             result = materials.register(project_id, **body)
         elif action == "propose":
-            result = work.propose(**body, origin="human")
+            result = work.propose(**{k:v for k,v in body.items() if k != 'actor'}, origin="human")
         elif action == "decide":
-            result = work.decide(**body)
+            result = work.decide(actor=None, **{k:v for k,v in body.items() if k != 'actor'})
         elif action == "retry":
             result = materials.retry(project_id, body["job_id"])
         else:

@@ -88,9 +88,35 @@
     const savedKey = () => `uvyazka-register:${project}:${active}`;
     const filterMap = () => Object.fromEntries(filters.filter(row => row.key && row.value.trim()).map(row => [row.key,row.value]));
     const label = key => fields.find(item => item.id === key)?.label ?? key;
+
+    const partyLabels={issuer:'Выпустил',general_designer:'Генпроектировщик',sent_by:'Направил',addressed_to:'Получатель',work_release:'В производство работ'};
+    const partyKeys=Object.keys(partyLabels);
+    const valueFor=(row,key)=>row.cells[fields.findIndex(f=>f.id===key)];
+    function party(row,key){
+      const name=valueFor(row,key),id=valueFor(row,key+'_id');
+      if(!name)return '';
+      if(!id)return esc(name);
+      return `<a class="pc-organization" href="/?${esc(new URLSearchParams({project,pick:id}))}#participants">${esc(name)}</a>`;
+    }
+    function partyInfo(register,id,row,links){
+      const route=(pick,label)=>`<a href="/?${esc(new URLSearchParams({project,pick}))}#participants">${esc(label)} ↗</a>`;
+      if(['organizations','contacts','team'].includes(register))return route(id,'На схеме участников');
+      if(register==='meeting-actions')return `<a href="/?${esc(new URLSearchParams({project,task:id}))}#work">Открыть поручение ↗</a>`;
+      if(register!=='documents')return '';
+      const named=new Set(partyKeys.map(k=>valueFor(row,k+'_id')).filter(Boolean));
+      const firms=links.filter(l=>l.register_id==='organizations'&&!named.has(l.row_id));
+      const lines=partyKeys.filter(k=>valueFor(row,k)).map(k=>`<div><small>${partyLabels[k]}</small>${party(row,k)}</div>`);
+      for(const f of firms)lines.push(`<div><small>${esc(f.basis)}</small>${route(f.row_id,f.name)}</div>`);
+      if(!valueFor(row,'issuer'))lines.unshift('<div><small>Выпустил</small>Не установлено</div>');
+      const basis=valueFor(row,'issuer_basis');
+      return `<section class="pc-origin"><h3>${esc(valueFor(row,'file'))}</h3><div>${lines.join('')}</div>
+        ${basis?`<details><summary>Основание</summary><p>${esc(basis)}</p></details>`:''}</section>`;
+    }
+
     function defaultColumns(keys) {
       const auxiliary = new Set(['object_id','file_id','original_id','original','basis','verification']);
-      const important = ['object','file','subject','name','package'];
+      const important = ['object','file','issuer','general_designer','sent_by','subject','name','package'];
+      for(const key of partyKeys)auxiliary.add(key+'_id');
       const available = fields.map(field=>field.id);
       return [...new Set([...keys,...important.filter(key=>available.includes(key)),
         ...available.filter(key=>!auxiliary.has(key))])];
@@ -116,7 +142,7 @@
 
     function persist() {
       if (!active || !fields.length) return;
-      try { localStorage.setItem(savedKey(), JSON.stringify({groups,visible,filters,sortBy,descending})); }
+      try { localStorage.setItem(savedKey(), JSON.stringify({groups,visible,filters,sortBy,descending,partyColumns:true})); }
       catch { /* The register remains usable without local storage. */ }
     }
 
@@ -182,7 +208,7 @@
         return headers + '<tr>' + ordered.map((column,i) => {
           const value = active==='contract-totals'&&fields[column].id==='amount'&&typeof row.cells[column]==='number'
             ? new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(row.cells[column]) : asText(row.cells[column]);
-          const content = value === '' ? '—' : esc(value);
+          const content = active==='documents'&&partyKeys.includes(fields[column].id)&&value?party(row,fields[column].id):value === '' ? '—' : esc(value);
           const viewer = active==='bim-models'&&i===linkIndex ? modelViewerLink(row) : '';
           return i === linkIndex
             ? `<td><button class="project-register-row" type="button" data-row="${index}" title="${esc(value)}">${content}</button>${viewer?`<a class="project-register-open" href="${esc(viewer)}">Открыть в 3D</a>`:''}</td>`
@@ -224,6 +250,8 @@
           groups = Array.isArray(stored.groups) ? keep(stored.groups) : data.group_by;
           visible = keep(stored.visible);
           if (!visible.length) visible = defaultColumns(groups);
+          else if(active==='documents'&&!stored.partyColumns&&keys.has('issuer')&&!visible.includes('issuer'))
+            visible.splice(visible.indexOf('file')+1,0,'issuer');
           filters = Array.isArray(stored.filters) ? stored.filters.filter(row=>keys.has(row.key)&&typeof row.value==='string') : [];
           sortBy = keys.has(stored.sortBy) ? stored.sortBy : '';
           descending = stored.descending===true;
@@ -263,11 +291,16 @@
       const selected = new Map();
       const route = (screen, params = {}) => '/?' + new URLSearchParams({project,...params}) + '#'+screen;
       container.innerHTML = `<section class="project-object-work"><h3>Сверки и вопросы</h3><div data-object-tasks role="status">Читаем очередь проверок…</div>
+        <div data-equipment-kit></div>
         <details data-create-review><summary>Начать сверку</summary>
           <form class="project-object-review-form"><label>Вопрос для сверки<input name="title" required maxlength="300"></label>
             <label>Что входит в проверку<textarea name="scope" required maxlength="6000"></textarea></label>
-            <p>Выберите до восьми источников из списка выше. Для PDF можно указать физическую страницу.</p>
-            <div data-selected-files></div><p data-create-error role="alert"></p>
+            <p>Отметьте документы в списке ниже. У каждой точки может быть до восьми источников. Для PDF укажите физические страницы через запятую.</p>
+            <ol data-review-points></ol>
+            <label>Точка на плане или участок<input name="point" maxlength="300" placeholder="Для одной точки можно оставить название проверки"></label>
+            <div data-selected-files></div>
+            <button type="button" data-add-point disabled>Добавить точку в ведомость</button>
+            <p data-create-error role="alert"></p>
             <button type="submit" disabled>Создать проверку</button></form></details></section>
         <section class="project-object-work"><h3>Документы объекта</h3>
           <p><a href="${esc(route('search',{search_query:name}))}">Найти другие документы в архиве →</a></p>
@@ -275,17 +308,58 @@
           <div data-files aria-live="polite">Читаем список связанных документов…</div>
           <p data-files-error role="alert"></p><button type="button" data-more-files hidden>Показать ещё документы</button></section>`;
       const get = selector => container.querySelector(`[data-${selector}]`);
+      if(!window.uvTeam)window.UvyazkaEquipmentKit.mount(get('equipment-kit'),project,objectId);
       const more = get('more-files');
       const form = get('create-review').querySelector('form');
-      const submit = form.querySelector('button');
+      const submit = form.querySelector('button[type="submit"]');
       let filter = '', nextOffset = null, generation = 0;
 
+      const points = [];
+      const pointTitle = form.elements.namedItem('point');
       function renderSelection() {
-        get('selected-files').innerHTML = [...selected.values()].map(({item,page})=>`<div>
-          <span>${esc(item.name)}</span>${item.extension==='.pdf'&&item.page_count>0 ? `<label>Страница PDF <input type="number" min="1" max="${item.page_count}" name="page-${esc(item.doc_id)}" value="${esc(page||'')}"></label>` : ''}
+        get('review-points').innerHTML = points.map((point,i)=>`<li><strong>${esc(point.title)}</strong>
+          <small>${esc(point.description)}</small> <button type="button" data-drop-point="${i}">Убрать точку</button></li>`).join('');
+        get('selected-files').innerHTML = [...selected.values()].map(({item,page,label})=>`<div>
+          <span>${esc(item.name)}</span>${item.extension==='.pdf'&&item.page_count>0 ? `<label>Страницы PDF (до ${item.page_count}) <input type="text" size="9" maxlength="80" name="page-${esc(item.doc_id)}" value="${esc(page||'')}"></label>` : ''}
+          <label>Обозначение <input maxlength="80" placeholder="РД, ЛАН, ИД или лист" name="label-${esc(item.doc_id)}" value="${esc(label||'')}"></label>
           <button type="button" data-remove-source="${esc(item.doc_id)}">Убрать</button></div>`).join('');
-        submit.disabled = selected.size===0;
+        get('add-point').disabled = selected.size===0;
+        submit.disabled = selected.size===0 && points.length===0;
       }
+
+      function readPoint(title) {
+        const sources = [], names = [];
+        if (!title) throw Error('Укажите точку на плане или участок.');
+        if (points.length >= 200) throw Error('В проверке может быть до 200 точек.');
+        for (const {item,page,label} of selected.values()) {
+          const value = String(page||'').trim();
+          const pages = value ? value.split(',').map(p=>p.trim()) : [null];
+          if (value && pages.some(p=>!/^\d+$/.test(p)||Number(p)<1||Number(p)>item.page_count))
+            throw Error('Проверьте номера страниц в файле '+item.name);
+          const short = label?.trim();
+          for (const n of new Set(pages.map(Number))) {
+            sources.push({doc_id:item.doc_id,sha256:item.sha256,...(n?{page_number:n}:{}),...(short?{label:short}:{})});
+            names.push((short||item.name)+(n?' · стр. '+n:''));
+          }
+        }
+        if (!sources.length || sources.length>8) throw Error('Для точки укажите от одного до восьми источников с учётом страниц.');
+        return {title,sources,description:names.join(' / ')};
+      }
+
+      get('add-point').onclick = () => {
+        try {
+          points.push(readPoint(pointTitle.value.trim()));
+          pointTitle.value = '';
+          selected.clear();
+          get('files').querySelectorAll('input[data-object-source]').forEach(input=>{input.checked=false;});
+          get('create-error').textContent = '';
+          renderSelection();
+        } catch (e) { get('create-error').textContent = e.message; }
+      };
+      get('review-points').onclick = event => {
+        const button = event.target.closest('[data-drop-point]');
+        if (button) { points.splice(Number(button.dataset.dropPoint),1); renderSelection(); }
+      };
 
       function fileRow(item) {
         const href = item.register_id ? route('registers',{register:item.register_id,record:item.row_id}) : '';
@@ -351,7 +425,8 @@
             const link=route('structure',{structure_object:objectId,structure_task:task.task_id});
             const details=[`${c.reviewed} из ${c.total} разобрано`,c.blocked&&`Нужны данные · ${c.blocked}`,c.needs_recheck&&`Перепроверить · ${c.needs_recheck}`,
               task.outcomes.question&&`Вопросы · ${task.outcomes.question}`,task.outcomes.discrepancy&&`Расхождения · ${task.outcomes.discrepancy}`].filter(Boolean);
-            return `<li><a href="${esc(link)}">${esc(task.title)} →</a><small>${esc(details.join(' · '))}</small></li>`;
+            const statement = '/api/structure/report?'+new URLSearchParams({project_id:project,task_id:task.task_id,revision:task.revision,format:'html'});
+            return `<li><a href="${esc(link)}">${esc(task.title)} →</a><small>${esc(details.join(' · '))} · <a href="${esc(statement)}" target="_blank" rel="noopener">Ведомость сверки ↗</a></small></li>`;
           }).join('')}</ul>${data.next_offset!=null?`<p><a href="${esc(route('structure',{structure_object:objectId}))}">Все сверки объекта →</a></p>`:''}` : '<p>По объекту ещё нет сохранённых сверок.</p>';
         } catch (error) {
           if (container.isConnected) UvyazkaLanguage.showError(get('object-tasks'),error,'Не удалось получить сверки объекта.');
@@ -367,6 +442,7 @@
       more.onclick = () => loadFiles(true);
       get('selected-files').oninput = event => {
         if (event.target.name?.startsWith('page-')) selected.get(event.target.name.slice(5)).page = event.target.value;
+        if (event.target.name?.startsWith('label-')) selected.get(event.target.name.slice(6)).label = event.target.value;
       };
       get('selected-files').onclick = event => {
         const button = event.target.closest('[data-remove-source]');
@@ -378,11 +454,15 @@
       let draftRequest;
       form.onsubmit = async event => {
         event.preventDefault();
-        if (!selected.size||submit.disabled) return;
+        if (submit.disabled) return;
         const values = new FormData(form);
         const title = values.get('title').trim(), scope = values.get('scope').trim();
-        const sources = [...selected.values()].map(({item,page})=>({doc_id:item.doc_id,sha256:item.sha256,...(page?{page_number:Number(page)}:{})}));
-        const signature = JSON.stringify([title,scope,sources]);
+        const pending = [...points];
+        try {
+          if (selected.size || pointTitle.value.trim()) pending.push(readPoint(pointTitle.value.trim() || (points.length ? '' : title)));
+        } catch (e) { get('create-error').textContent = e.message; return; }
+        const units = pending.map(({title,sources},i)=>({id:pending.length===1?'review':'point-'+(i+1),title,sources}));
+        const signature = JSON.stringify([title,scope,units]);
         if (draftRequest?.signature!==signature) draftRequest={signature,id:crypto.randomUUID()};
         const taskId = 'object-review-'+draftRequest.id;
         submit.disabled=true;
@@ -394,17 +474,17 @@
           if (!container.isConnected) return;
           const response = await fetch('/api/structure/task-create?'+new URLSearchParams({project_id:project}),{
             method:'POST',headers:{'Content-Type':'application/json','X-Uvyazka-Token':config.write_token},
-            body:JSON.stringify({task_id:taskId,object_id:objectId,title,scope,units:[{id:'review',title,sources}],request_id:draftRequest.id,actor:'human'}),
+            body:JSON.stringify({task_id:taskId,object_id:objectId,title,scope,units,request_id:draftRequest.id,actor:'human'}),
           });
           const data = await response.json();
           if (!response.ok) throw Error(data.error);
           if (container.isConnected) location.href = route('structure',{structure_object:objectId,structure_task:data.task_id});
         } catch (error) {
           if (container.isConnected) UvyazkaLanguage.showError(get('create-error'),error,'Не удалось создать сверку.');
-        } finally { submit.disabled=selected.size===0; }
+        } finally { submit.disabled=!selected.size && !points.length; }
       };
       loadFiles();
-      loadTasks();
+      if (!window.uvTeam) loadTasks();
     }
 
     async function showRecord(id, saved=false, push=false) {
@@ -414,21 +494,35 @@
       catch(error) { if (register===active) status.textContent=error.message; return; }
       if (register!==active||!root.isConnected) return;
       const row = picked.row;
-      const detail = fields.map((field,i)=>[field.label,asText(row.cells[i])]).filter(([,value])=>value!=='');
+      const detail = fields.map((field,i)=>[field.label,asText(row.cells[i]),field.id])
+        .filter(([, ,key])=>register!=='documents'||!(key==='issuer_basis'||partyKeys.some(k=>key===k||key===k+'_id'))).filter(([,value])=>value!=='');
       const attachments = row.sources.map((source,index) => `<dl>${Object.entries(source).filter(([,value])=>value!=null&&value!=='').map(([key,value])=>
         `<dt>${esc(sourceNames[key]||key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
         ${source.path ? `<button type="button" data-evidence="${index}" data-record="${esc(id)}">Читать фрагмент</button>
         <pre data-fragment="${index}" hidden></pre>` : ''}`).join('');
       const sourcePage = row.sources.find(source=>source.path===row.source_path&&Number.isInteger(source.page))?.page;
-      const pdf = row.doc_id&&row.sha256&&row.extension==='.pdf'
-        ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:row.doc_id,sha256:row.sha256}) + (sourcePage?'#page='+sourcePage:'') : '';
+      let viewRow=row;
+      const verified=picked.related.find(l=>l.register_id==='document-copies'&&l.row_id===id);
+      if(verified&&register==='documents'&&!row.source_changed){
+        try{
+          const source=await request('record',{register_id:'document-copies',row_id:id});
+          const copy=source.row;
+          if(register!==active||!root.isConnected)return;
+          if(copy.doc_id&&copy.sha256&&copy.extension==='.pdf'&&!copy.source_changed&&
+             copy.sources.some(s=>s.sha256===copy.sha256&&s.path===copy.source_path))viewRow=copy;
+        }catch{ /* The original record stays visible even if the copy is unavailable. */ }
+      }
+      const pdf = viewRow.doc_id&&viewRow.sha256&&viewRow.extension==='.pdf'
+        ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:viewRow.doc_id,sha256:viewRow.sha256}) + (sourcePage?'#page='+sourcePage:'') : '';
       const showDates = ['objects','packages'].includes(register);
       const dated = showDates ? picked.related.filter(link=>link.schedule) : [];
       const byRegister = new Map();
       for (const link of picked.related.filter(link=>!showDates||!link.schedule)) {
         const params = new URLSearchParams({project,register:link.register_id,record:link.row_id});
         if(link.schedule)params.set('plan',link.register_id);
-        const href = '/?' + params + '#registers';
+        const href = ['contacts','team','organizations'].includes(link.register_id)
+          ? '/?'+new URLSearchParams({project,pick:link.row_id})+'#participants'
+          : '/?' + params + '#registers';
         if(!byRegister.has(link.register_title))byRegister.set(link.register_title,[]);
         byRegister.get(link.register_title).push(`<li><a href="${esc(href)}">${esc(link.name)}</a><small>${esc(link.basis)}</small></li>`);
       }
@@ -442,22 +536,35 @@
       dialog.querySelector('h2').textContent = register==='objects' ? objectName || 'Карточка объекта' : 'Карточка записи';
       const fieldIds = new Set(fields.map(field=>field.id));
       const review = ['file_id','review','basis','stage','object','document_kind'].every(field=>fieldIds.has(field));
-      const editable = fieldIds.has('document_kind') && (register==='documents' || review);
-      const viewer = register==='bim-models' ? modelViewerLink(row) : '';
+      const editable = !window.uvTeam && fieldIds.has('document_kind') && (register==='documents' || review);
+      const viewer = register==='bim-models' && !window.uvTeam ? modelViewerLink(row) : '';
       const planTask = picked.plan_task_position;
-      const taskLinks = planTask==null ? '' : `<div class="project-register-record-actions">
+      const positions = picked.plan_objects??picked.related.filter(l=>l.register_id==='objects')
+        .map(l=>({id:l.row_id,name:l.name}));
+      if(!picked.plan_objects){
+        const key=register==='objects'?id:row.cells[fields.findIndex(f=>f.id==='object_id')];
+        if(key&&!positions.some(o=>o.id===key))positions.push({id:key,name:row.cells[fields.findIndex(f=>f.id==='object')]||'Объект'});
+      }
+      const onPlan = positions.map(obj=>{
+        const href='/?'+new URLSearchParams({project,pick:obj.id})+'#site-plan';
+        return '<a class="button" href="'+esc(href)+'">Генплан · '+esc(obj.name)+' ↗</a>';
+      }).join(' ');
+      const taskLinks = planTask==null || window.uvTeam ? '' : `<div class="project-register-record-actions">
         <a href="/?${esc(new URLSearchParams({project,plan:register,task:id,task_position:planTask}))}#schedule">Показать задачу в графике →</a>
         <a href="/api/project-schedules/source?${esc(new URLSearchParams({project_id:project,register_id:register}))}">Скачать исходный график</a></div>`;
       find('dialog-body').innerHTML = `
         ${saved ? '<p class="project-classification-feedback" role="status">Изменения сохранены.</p>' : ''}
+        ${partyInfo(register,id,row,picked.related)}
+        ${onPlan ? '<div class="project-register-record-actions">'+onPlan+'</div>' : ''}
         ${register==='objects' ? '<div data-object-work></div>' : ''}
         ${taskLinks}
         ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
           : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
-        ${pdf ? `<p><a class="button" data-open-pdf data-filename="${esc(row.source_path?.split('/').pop() || 'Документ.pdf')}" href="${esc(pdf)}">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
+        ${pdf ? `<p><a class="button" data-open-pdf data-filename="${esc(row.source_path?.split('/').pop() || 'Документ.pdf')}" href="${esc(pdf)}">Открыть PDF${viewRow===row?'':' · проверенная копия'}${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
         ${editable ? `<div data-classification>${classificationAction}<p data-classification-open-error role="alert" hidden></p></div>` : ''}
-        ${dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
-        <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+        ${window.uvTeam?'':dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
+        <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${/^https:\/\/[^\s]+$/i.test(value)
+          ? `<a href="${esc(value)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>` : esc(value)}</dd>`).join('')}</dl>
         ${related ? '<h3>Связанные записи</h3>'+related : ''}
         ${attachments ? '<h3>Источники</h3>' + attachments : ''}
         ${row.source_changed ? '<p>Зарегистрированный файл отличается от версии в реестре.</p>' : ''}`;

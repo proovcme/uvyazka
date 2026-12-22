@@ -8,8 +8,29 @@ def register_tools(mcp,workspace):
     from .review_work import ReviewWork
 
     @mcp.tool(annotations=read)
+    def get_equipment_kit(project_id: str, object_id: str, run_id: str | None = None) -> dict:
+        """List the object's registered PDF sources and equipment groups, and read its latest or exact kit run.
+        Reports contain pairwise findings with source pages, ambiguous matches and missing evidence.
+        A changed original or extraction marks that source stale. This is a selected-scope, unapproved review."""
+        from .equipment_kit import EquipmentKit
+        return EquipmentKit(workspace,project_id).get(object_id,run_id)
+
+    @mcp.tool(annotations={**write,'idempotentHint':True})
+    def run_equipment_kit(project_id: str, object_id: str, profile: str,
+                          sources: dict[str, dict]) -> dict:
+        """Find equipment differences in three explicitly selected PDF snapshots: pd, rd, and approved tz.
+        Use get_equipment_kit for profile IDs, object documents and hashes. Each role requires
+        {doc_id, sha256, pages}; pages are 1–12 physical PDF page numbers. The selected TZ is supplied
+        by the caller. Compares extracted type, model, count, unit power and operating/reserve units.
+        OCR, unknown rating conditions and missing values stay visible. Identical runs reuse their record.
+        Saves the report in the object card. No source document is changed or approved."""
+        from .equipment_kit import EquipmentKit
+        return EquipmentKit(workspace,project_id).run(object_id,profile,sources)
+
+    @mcp.tool(annotations=read)
     def export_review_report(project_id: str,task_id: str,format: str='json',revision: int | None=None,panel_url: str='') -> dict:
-        """Export every unit of one selected review task as JSON, CSV or Markdown, without approving it.
+        """Export every unit of one selected review task as JSON, CSV, Markdown or printable HTML, without approving it.
+        Use format='html' for a paired source statement with a finding and next action per point.
         Returns filename, content_type and content for the caller to save. Includes fixed scope, counts,
         source paths/hashes/locators, pinned check details, questions, blocked work and stale results.
         Uses actual hashes and a consistent task/analysis DB snapshot; no UI pagination truncation.
@@ -50,7 +71,8 @@ def register_tools(mcp,workspace):
     def create_review_task(project_id: str,task_id: str,title: str,scope: str,units: list[dict],request_id: str,actor: str='model',object_id: str | None=None) -> dict:
         """Create a bounded shared review inventory, not an autonomous model job.
         Select 1–200 units: each has id,title,sources (1–8 registered doc_id/sha256 anchors;
-        optional physical PDF page_number or table_id/row_number). All start pending.
+        optional physical PDF page_number or table_id/row_number and optional label up to 80 chars).
+        Put the plan callout in the unit title. Use notes for the next action. All start pending.
         Inventory is immutable: do not omit difficult rows or claim complete-project coverage.
         Optional object_id links the task to an existing row of the objects register.
         Describe exclusions/revision uncertainties in scope. No source files are modified."""

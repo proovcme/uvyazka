@@ -7,8 +7,7 @@ from threading import RLock
 PDF_LOCK = RLock()
 
 
-@contextmanager
-def open_pdf(workspace, project_id, doc_id, sha256):
+def read_pdf_snapshot(workspace, project_id, doc_id, sha256):
     record, path = workspace.source_record(project_id, doc_id)
     if record["sha256"] != sha256 or path.suffix.lower() != ".pdf":
         raise ValueError("Choose the registered current PDF hash")
@@ -19,6 +18,12 @@ def open_pdf(workspace, project_id, doc_id, sha256):
         data = stream.read(64*1024*1024+1)
     if len(data) > 64*1024*1024 or hashlib.sha256(data).hexdigest() != sha256:
         raise ValueError("Source changed; scan and review the new revision")
+    return record, data
+
+
+@contextmanager
+def open_pdf(workspace, project_id, doc_id, sha256):
+    _, data = read_pdf_snapshot(workspace, project_id, doc_id, sha256)
     try:
         import pymupdf
     except ImportError as exc:

@@ -28,9 +28,14 @@ function locatorName(l) {
 }
 let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'home', offset = 0, timer;
 let analyticsProject='';
+const teamScreens = new Set(['home','events','site-plan','participants','work','registers','sharing']);
 const screenGroups = [
   ['Проект', [
     ['home','Главная','Объекты, этапы, ПД, модели, команда и переписка.'],
+    ['events','Лента событий','История поручений, переписка, документы, замечания и обсуждение проекта.'],
+    ['site-plan','Генплан','Выберите позицию на чертеже, чтобы открыть документацию и посмотреть участников работ.'],
+    ['participants','Участники','Организации и специалисты по направлениям работ.'],
+    ['sharing','Совместная работа','Доступ к проекту, участники и история действий.'],
     ['work','Дела и совещания','Поручения, встречи, протоколы и принятые решения.'],
     ['finance','Финансы','Бюджет, его исполнение и наблюдения из документов.'],
     ['search','Поиск в проекте','Поиск по документам и фрагментам с переходом к источнику.'],
@@ -71,7 +76,7 @@ const screenGroups = [
 const screens = new Map(screenGroups.flatMap(([,items])=>items).map(([id,title,description])=>[id,{title,description}]));
 screens.set('map',{title:'Карта экранов',description:'Рабочие разделы и инструменты Увязки.'});
 const globalScreens = new Set(['map','norms','equipment','intake','portfolio']);
-const primaryRoutes = ['home','work','finance','search','portfolio','map'];
+const primaryRoutes = ['home','events','site-plan','participants','work','finance','search','sharing','portfolio','map'];
 const headerRoutes = ['documents','registers','viewer','schedule'];
 const analyticsRoutes = new Set(['overview','tep','facts','summary','rooms','capacity','quantities','checks']);
 const financeRegisters = ['contract-totals','budget','budget-execution'];
@@ -96,7 +101,7 @@ function screenHref(id) {
 function updateProjectBar() {
   document.querySelectorAll('.project-bar-nav [data-screen]').forEach(link=>{
     const id = link.dataset.screen;
-    link.hidden = !current && !globalScreens.has(id);
+    link.hidden = window.uvTeam ? !teamScreens.has(id) : !current && !globalScreens.has(id);
     link.href = screenHref(id);
     if(view===id)link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
@@ -156,8 +161,9 @@ function openProjectHome(id) {
 }
 function renderNavigation() {
   const nav = $('#navigation');
-  const available = id => current || globalScreens.has(id);
+  const available = id => window.uvTeam ? teamScreens.has(id) : current || globalScreens.has(id);
   const primary = primaryRoutes.filter(available);
+  if(window.uvTeam)primary.push('registers');
   const options = ids => ids.map(id=>`<option value="${id}">${esc(screens.get(id).title)}</option>`).join('');
   const links = ids => ids.map(id=>
     `<a href="${esc(screenHref(id))}" class="nav-item${id===view?' active':''}"${id===view?' aria-current="page"':''}>${esc(screens.get(id).title)}</a>`).join('');
@@ -170,6 +176,7 @@ function renderNavigation() {
   $('#section-select').innerHTML = '<option value="" disabled>Раздел проекта</option>' + options(primary) +
     groups.filter(([,ids])=>ids.length).map(([name,ids])=>`<optgroup label="${esc(name)}">${options(ids)}</optgroup>`).join('');
   $('#section-select').value = view;
+  if(window.uvTeam) nav.querySelector('.project-tools').hidden=true;
 }
 function renderScreenMap(host) {
   const groups = screenGroups.map(([name,items])=>{
@@ -192,6 +199,7 @@ async function route() {
   if (view==='registry') view='documents';
   if (view==='simulation') view='schedule';
   if (!screens.has(view)) view = 'home';
+  if(window.uvTeam&&!teamScreens.has(view))view='home';
   if (!current && !globalScreens.has(view)) view = 'intake';
   if (['viewer','measurements'].includes(view)) { location.replace(screenHref(view)); return; }
   offset = 0;
@@ -213,6 +221,11 @@ async function route() {
   catch(error) { if(host.isConnected)showError(error); }
 }
 async function renderScreen(host, revision) {
+  if(['events','site-plan','participants','sharing'].includes(view)){
+    const module = await import(view==='sharing'?'/sharing.js':'/project-diagrams.js');
+    if(host.isConnected)await module.mount(host,current,view);
+    return;
+  }
   if(view==='map'){renderScreenMap(host);return;}
   if(view==='schedule'){await window.UvyazkaProjectSchedule.mount(host,current);return;}
   if(view==='intake'){await window.UvyazkaIntake.mount(host,{projectsChanged:refreshProjects,openProject:async id=>{await refreshProjects(true);await openProjectHome(id);}});return;}
@@ -341,6 +354,15 @@ window.addEventListener('popstate', () => {
 });
 async function refreshProjects(light=false) {
   const data=await api(light?'/api/projects?light=1':'/api/projects'); projects=data.projects;
+  if(data.team){
+    window.uvTeam=data.team;
+    document.body.dataset.team=data.team.role;
+    const account=document.createElement('a');
+    account.className='wa-account';account.href='#sharing';
+    account.textContent=data.team.name+' · '+(data.team.role==='editor'?'Редактор':'Чтение');
+    $('.project-bar-nav').append(account);
+    window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+  }
   $('#project-select').innerHTML=projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   $('#project-select').disabled=!projects.length;
   if(current)$('#project-select').value=current;

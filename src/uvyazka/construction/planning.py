@@ -143,25 +143,46 @@ class Planning:
     @staticmethod
     def model_summary(m):
         kind="approximate_boxes" if m["source"].get("kind") == "derived" else {"nwd":"navis_geometry_subset","nwc":"navis_geometry_subset","rvt":"revit_geometry_subset","federation":"federated_geometry"}.get(m['source'].get('format'),'ifc_geometry')
-        return {"project_id": m["project_id"], "model_id": m["model_id"], "name": m["source"]["filename"], "schema": m["source"]["schema"], "statistics": m["statistics"], "geometry_kind":kind, "source_sha256":m["source"].get("sha256")}
+        return {"project_id": m["project_id"], "model_id": m["model_id"], "name": m["source"]["filename"],
+                "schema": m["source"]["schema"], "statistics": m["statistics"], "geometry_kind": kind,
+                "source_sha256": m["source"].get("sha256"), "source_size_bytes": m["source"].get("size_bytes")}
 
     @staticmethod
     def run_summary(r):
         return {"project_id": r["project_id"], "run_id": r["run_id"], "scenario_id": r["scenario"]["id"], "scenario_revision": r["scenario"]["revision"], "duration_minutes": r["duration"], "dependency_duration_minutes": r["cpm"]["duration_minutes"], "operation_count": len(r["scenario"]["operations"]), "event_count": len(r["events"]), "status": r["status"], "interpretation": "Calculated scenario, not an approved schedule or construction actuals"}
 
     def list_models(self, project_id, offset=0, limit=40):
-        return {"project_id": project_id, **bounded([self.model_summary(m) for m in self._rows(project_id, "construction_models")], offset, limit)}
+        offset, limit = max(0, int(offset)), max(1, min(int(limit), 200))
+        with connection(self.workspace.db_path(project_id), readonly=True) as db:
+            if not db.execute("select 1 from sqlite_master where type='table' and name='construction_models'").fetchone():
+                return {"project_id": project_id, **bounded([], offset, limit)}
+            total = db.execute("select count(*) from construction_models").fetchone()[0]
+            rows = db.execute("""select model_id, json_extract(payload,'$.project_id'),
+                                  json_extract(payload,'$.source'), json_extract(payload,'$.statistics')
+                                  from construction_models order by rowid limit ? offset ?""", (limit, offset))
+            items = [self.model_summary(dict(model_id=mid, project_id=pid,
+                                            source=json.loads(source), statistics=json.loads(stats)))
+                     for mid, pid, source, stats in rows]
+        end = offset + len(items)
+        return {"project_id": project_id, "items": items, "total": total, "offset": offset,
+                "next_offset": end if end < total else None}
 
-    def model(self, project_id, model_id):
+    def _model_row(self, project_id, model_id, payload=False):
         if not re.fullmatch(r"[a-f0-9]{64}", model_id or ""):
             raise ValueError("Invalid model_id")
-        model = next((m for m in self._rows(project_id, "construction_models") if m["model_id"] == model_id), None)
-        if not model:
+        with connection(self.workspace.db_path(project_id), readonly=True) as db:
+            has_table = db.execute("select 1 from sqlite_master where type='table' and name='construction_models'").fetchone()
+            column = "payload" if payload else "model_id"
+            row = db.execute(f"select {column} from construction_models where model_id=?", (model_id,)).fetchone() if has_table else None
+        if row is None:
             raise ValueError("Unknown model in selected project")
-        return model
+        return row[0]
+
+    def model(self, project_id, model_id):
+        return json.loads(self._model_row(project_id, model_id, payload=True))
 
     def model_path(self, project_id, model_id):
-        self.model(project_id, model_id)
+        self._model_row(project_id, model_id)
         return self.workspace.db_path(project_id).parent / "construction/models" / model_id
 
     def model_elements(self, project_id, model_id, offset=0, limit=40):

@@ -44,13 +44,15 @@ class ReviewWork:
             db.executescript(SQL)
 
     def anchor(self, db, source, cache):
-        allowed = {'doc_id', 'sha256', 'page_number', 'table_id', 'row_number', 'engine'}
+        allowed = {'doc_id', 'sha256', 'page_number', 'table_id', 'row_number', 'engine', 'label'}
         if not isinstance(source, dict) or set(source) - allowed:
             raise ValueError('Use doc_id/sha256 and optional PDF page or table/row anchor')
         record, _ = self.workspace.source_record(self.project_id, source.get('doc_id'))
         if not source.get('sha256') or record['sha256'] != source['sha256']:
             raise ValueError('Source changed; scan and reread before selecting work')
         item = dict(doc_id=record['doc_id'], sha256=record['sha256'])
+        if 'label' in source:
+            item['label'] = text(source['label'], 'source label', 80).strip()
         if 'page_number' in source:
             page = source['page_number']
             if record['extension'] != '.pdf' or type(page) is not int or not 1 <= page <= (record['page_count'] or 0):

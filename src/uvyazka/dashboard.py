@@ -111,6 +111,9 @@ def make_handler(workspace: Workspace):
                 static['/project-history.js'] = ('project-history.js', 'text/javascript')
                 static['/table-controls.js'] = ('table-controls.js', 'text/javascript')
                 static['/project-home.js'] = ('project-home.js', 'text/javascript')
+                static['/project-diagrams.js'] = ('project-diagrams.js', 'text/javascript')
+                static['/project-diagrams.css'] = ('project-diagrams.css', 'text/css')
+                static['/sharing.js'] = ('sharing.js', 'text/javascript')
                 static['/project-management.js'] = ('project-management.js', 'text/javascript')
                 static['/project-schedule.js'] = ('project-schedule.js', 'text/javascript')
                 static.update({"/measurements/": ("measurements.html", "text/html"),
@@ -121,6 +124,7 @@ def make_handler(workspace: Workspace):
                 static.update({'/file-register.js': ('file-register.js','text/javascript'), '/file-register.css': ('file-register.css','text/css')})
                 static.update({'/project-registers.js': ('project-registers.js', 'text/javascript'),
                                '/project-registers.css': ('project-registers.css', 'text/css')})
+                static['/equipment-kit.js'] = ('equipment-kit.js', 'text/javascript')
                 static.update({'/meeting-work.js': ('meeting-work.js', 'text/javascript'),
                                '/meeting-work.css': ('meeting-work.css', 'text/css')})
                 static.update({"/search.js": ("search.js", "text/javascript"), "/search.css": ("search.css", "text/css")})
@@ -137,6 +141,15 @@ def make_handler(workspace: Workspace):
                 if request.path == "/api/project-management":
                     return self.send(workspace.project_directory())
                 project_id = q.get("project_id", ""); workspace.project(project_id)
+                if request.path == '/api/sharing':
+                    from .team_http import admin_view
+                    return self.send(admin_view(workspace, project_id, uploads.token))
+                if request.path == '/api/project-diagrams':
+                    if q.get("section") == "events":
+                        from .project_events import timeline
+                        return self.send(timeline(workspace, project_id))
+                    from .project_diagrams import overview
+                    return self.send(overview(workspace, project_id, models=q.get("section") == "models"))
                 if request.path.startswith('/api/project-schedules/'):
                     from .project_schedule import serve_get as schedule_get
                     return schedule_get(self, workspace, uploads.token, request.path, q)
@@ -150,6 +163,16 @@ def make_handler(workspace: Workspace):
                         return self.send(registers.list())
                     if request.path.endswith("/record"):
                         return self.send(registers.record(q["register_id"], q["row_id"]))
+                    if request.path == "/api/project-registers/object-library":
+                        from .project_library import library
+                        return self.send(library(workspace, project_id, q["object_id"]))
+                    if request.path == "/api/project-registers/pinned-pdf":
+                        from .project_library import pinned_pdf
+                        data = pinned_pdf(workspace, project_id, q["register_id"], q["row_id"], q["sha256"])
+                        if data is None:
+                            return self.send("Файл недоступен или версия изменилась. Откройте карточку документа.",
+                                             "text/plain; charset=utf-8", status=409)
+                        return self.send(data, "application/pdf")
                     if request.path == "/api/project-registers/object-documents":
                         from .project_document_navigation import object_documents
                         return self.send(object_documents(workspace, project_id, q['object_id'], q.get('status', ''),
@@ -200,16 +223,28 @@ def make_handler(workspace: Workspace):
                     doc, path = workspace.source_record(project_id, q["doc_id"])
                     if doc["extension"] != ".pdf":
                         raise ValueError("Only PDF has a page image")
-                    if q.get("sha256") != doc["sha256"] or workspace.source_state(project_id, q["doc_id"], full_hash=True)["status"] != "content_hash_matches":
+                    if q.get("sha256") != doc["sha256"]:
                         return self.send({"error": "Source changed; original no longer matches this observation"}, status=409)
+                    copy = None
+                    state = workspace.source_state(project_id, q["doc_id"], full_hash=True)["status"]
+                    if state == "source_unavailable":
+                        from .project_library import mirror_pdf
+                        copy = mirror_pdf(workspace, project_id, doc)
+                    if state != "content_hash_matches" and copy is None:
+                        reason = "Файл недоступен или версия изменилась. Откройте карточку документа."
+                        if request.path == "/api/pdf":
+                            return self.send(reason, "text/plain; charset=utf-8", status=409)
+                        return self.send({"error": reason}, status=409)
                     if request.path == "/api/pdf":
-                        return self.send(path.read_bytes(), "application/pdf")
+                        return self.send(copy if copy is not None else path.read_bytes(), "application/pdf")
                     import pymupdf
-                    with pymupdf.open(path) as pdf:
+                    with (pymupdf.open(stream=copy, filetype="pdf") if copy is not None else pymupdf.open(path)) as pdf:
                         page = int(q.get("page", "1"))
                         if not 1 <= page <= len(pdf):
                             raise ValueError("Unknown PDF page")
-                        p = pdf[page - 1]; scale = min(2, 2000 / max(p.rect.width, p.rect.height))
+                        p = pdf[page - 1]
+                        bound = 4000 if q.get("detail") == "plan" else 2000
+                        scale = min(2, bound / max(p.rect.width, p.rect.height))
                         return self.send(p.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png"), "image/png",
                                          extra_headers={"X-Uvyazka-Page-Count": str(len(pdf))})
                 self.send({"error": "Not found"}, status=404)
@@ -244,6 +279,7 @@ def make_handler(workspace: Workspace):
             file_register = request.path in {'/api/file-register/scan','/api/file-register/building-folder','/api/file-register/participants'}
             classification = request.path == '/api/project-registers/file-classification'
             project_management = request.path == '/api/project-management'
+            sharing = request.path == '/api/sharing'
             schedule_import = request.path == '/api/project-schedules/import'
             specifications = request.path.startswith('/api/specifications/')
             semantic = request.path=='/api/semantic/build'
@@ -256,13 +292,16 @@ def make_handler(workspace: Workspace):
             desktop = request.path=='/api/desktop/backup' and getattr(self.server,'desktop_embed',False)
             if request.path!='/api/rvt/upload' and not any((measurement, intake_request, catalogue, structure,
                     specifications, semantic, viewer_workspace, review3d, desktop, model_data, rvt_scene,
-                    norms, file_register, equipment, classification, meetings, project_management, schedule_import)):
+                    norms, file_register, equipment, classification, meetings, project_management, schedule_import, sharing)):
                 return self.send({"error": "Use explicit MCP tools for observations"}, status=405)
             origin=self.headers.get('Origin')
             from .desktop_http import ORIGINS
             if (origin and origin!='http://'+self.headers['Host'] and not (desktop and origin in ORIGINS)) or not hmac.compare_digest(self.headers.get('X-Uvyazka-Token',''),uploads.token):
                 return self.send({'error':'Open the local dashboard before writing'},status=403)
             try:
+                if sharing:
+                    from .team_http import manage
+                    return manage(self, workspace, request.query)
                 if schedule_import:
                     from .project_schedule import serve_post as schedule_post
                     query = {key: values[0] for key, values in parse_qs(request.query).items()}

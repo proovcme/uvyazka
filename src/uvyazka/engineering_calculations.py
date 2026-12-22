@@ -10,6 +10,8 @@ import re
 from .units import convert_value, resolve_unit
 
 REVISION = 'engineering-methods-v1'
+PIPE_NETWORK_METHOD = 'pandapipes_water_network'
+PIPE_NETWORK_REVISION = 'pandapipes-water-network-v1'
 SKILL_REPOSITORY = 'https://github.com/proovcme/ru-aec-skills'
 SKILL_REVISION = 'c88dedfaab63e836a72383a6552e94c6d9646334'
 
@@ -88,6 +90,22 @@ METHODS = {
         'darcy_friction_factor': spec('1',0), 'local_loss_sum': spec('1',0)},
         skills=['plumbing-size-and-select-equipment', 'hvac-design-hydronic-heating'],
         limits='Darcy (not Fanning) friction factor and local coefficients are explicitly supplied for the same velocity basis. No network solution or friction-regime selection.'),
+    PIPE_NETWORK_METHOD: dict(
+        title='Стационарная гидравлика водяной сети (Pandapipes)',
+        fields={'temperature': spec('K', 273.15, 368.15)},
+        source={'node': 'ID узла', 'pressure': spec('bar', positive=True)},
+        nodes={'count': '2–50', 'row': {'id': 'ID узла', 'elevation': spec('m'), 'demand': spec('l/s', 0)}},
+        pipes={'count': '1–100', 'row': {'id': 'ID трубы', 'from_node': 'ID начала', 'to_node': 'ID конца',
+               'length': spec('m', positive=True), 'diameter': spec('mm', positive=True),
+               'roughness': spec('mm', 0), 'local_loss': spec('1', 0)}},
+        result_keys={'node_pressure.<id>': 'kPa', 'branch_volume_flow.<id>': 'l/s', 'branch_mass_flow.<id>': 'kg/s'},
+        skills=['plumbing-size-and-select-equipment', 'hvac-design-hydronic-heating'],
+        limits='Связная изотермическая сеть с одним заданным давлением и фиксированными отборами воды. '
+               'Давления избыточные, знак расхода соответствует направлению from_node → to_node. '
+               'Модель ограничена трубами с местными сопротивлениями. '
+               'Насосы, регуляторы, фазовые переходы, теплопередача и переходные процессы вне области метода.',
+        optional_dependency='pip install "uvyazka[pipeflow]"',
+    ),
     'enclosure_geometry': dict(title='Объём прямоугольной зоны и негерметичность', fields={
         'floor_area': spec('m2',positive=True), 'height': spec('m',positive=True), 'open_area': spec('m2',0)},
         skills=['fire-design-suppression'],
@@ -148,8 +166,8 @@ def output(value,unit):
 
 
 def catalog():
-    return {'revision':REVISION, 'methods':[
-        {'method':name,**definition,'skill_sources':[
+    return {'revision':'engineering-methods-v2', 'methods':[
+        {'method':name,'method_revision':method_revision(name),**definition,'skill_sources':[
             SKILL_REPOSITORY+'/blob/'+SKILL_REVISION+'/'+skill+'/SKILL.md'
             for skill in definition['skills']]} for name,definition in METHODS.items()],
         'reported_results':'Map output name to {value,unit,tolerance:{value,unit}}. Tolerance is absolute and explicit.',
@@ -157,9 +175,18 @@ def catalog():
         'accepted':False}
 
 
+def method_revision(method):
+    return PIPE_NETWORK_REVISION if method == PIPE_NETWORK_METHOD else REVISION
+
+
 def calculate(method,inputs,reported_results=None,criteria=None):
     if method not in METHODS:
         raise ValueError('Unsupported engineering method; read the method catalog')
+    if method == PIPE_NETWORK_METHOD:
+        from .pipe_network import solve
+
+        normalized, results, trace, solver = solve(inputs)
+        return {**_result(method, normalized, results, trace, reported_results, criteria), 'solver': solver}
     definition=METHODS[method]
     expected=set(definition['fields'])|set(definition.get('enum',{}))
     if method=='sum_products':expected={'rows'}
@@ -271,6 +298,12 @@ def calculate(method,inputs,reported_results=None,criteria=None):
         step('minimum_to_mean','minimum / mean',v['minimum']/v['mean'],'1')
         step('minimum_to_maximum','minimum / maximum',v['minimum']/v['maximum'],'1')
 
+    normalized = {k: output(x, definition['fields'][k]['unit']) if k in definition['fields'] else x
+                  for k, x in values.items()}
+    return _result(method, normalized, results, trace, reported_results, criteria)
+
+
+def _result(method, normalized, results, trace, reported_results, criteria):
     comparisons=[]
     if reported_results is not None:
         if not isinstance(reported_results,dict) or len(reported_results)>40:
@@ -297,9 +330,10 @@ def calculate(method,inputs,reported_results=None,criteria=None):
             threshold=quantity(criterion['value'],results[name]['unit']);actual=float(results[name]['value'])
             passed=actual<=threshold if operator=='<=' else actual>=threshold if operator=='>=' else actual==threshold
             checks.append({**criterion,'status':'satisfied' if passed else 'not_satisfied'})
-    return {'method':method,'method_revision':REVISION,'normalized_inputs':{
-                k:output(x,definition['fields'][k]['unit']) if k in definition['fields'] else x for k,x in values.items()},
+    return {'method':method,'method_revision':method_revision(method),'normalized_inputs':normalized,
             'results':results,'trace':trace,'reported_comparisons':comparisons,'criteria_checks':checks,
-            'criteria_applicability':'caller_supplied_not_approved','coverage':definition['limits'],
-            'numerics':'finite binary floating-point to 17 significant digits; port rounding uses exact fractions; explicit tolerances required',
+            'criteria_applicability':'caller_supplied_not_approved','coverage':METHODS[method]['limits'],
+            'numerics':('Pandapipes hydraulic solver; signed flow; explicit tolerances required'
+                        if method == PIPE_NETWORK_METHOD else
+                        'finite binary floating-point to 17 significant digits; port rounding uses exact fractions; explicit tolerances required'),
             'accepted':False}

@@ -28,12 +28,19 @@ def main(argv: list[str] | None = None):
     sub.add_parser('cad-status')
     p=sub.add_parser('configure-cad');p.add_argument('--executable',required=True);p.add_argument('--version',default='')
     p=sub.add_parser('configure-embeddings');p.add_argument('--executable',required=True);p.add_argument('--models',required=True)
+    p = sub.add_parser("configure-normokontrol", help="Connect a local Нормоконтроль ПСД installation")
+    p.add_argument("--executable", required=True, help="Auditor executable or its Python interpreter")
+    p.add_argument("--script", help="standalone/nk_desktop.py for a source installation")
     p = sub.add_parser("add-project"); p.add_argument("project_id"); p.add_argument("source_root"); p.add_argument("--name", required=True); p.add_argument("--location", default="")
     p = sub.add_parser("scan"); p.add_argument("project_id"); p.add_argument("--limit", type=int, default=100); p.add_argument('--doc-id',action='append',dest='doc_ids',help='Refresh only registered document IDs; repeat for multiple documents')
     p = sub.add_parser("status"); p.add_argument("project_id")
     p = sub.add_parser("search"); p.add_argument("project_id"); p.add_argument("query")
     p = sub.add_parser("client-config"); p.add_argument("client", choices=["codex", "claude-desktop", "gemini-cli"])
     p = sub.add_parser("dashboard"); p.add_argument("--port", type=int, default=8772)
+    p = sub.add_parser("team", help="Project web access with individual logins on loopback")
+    p.add_argument("project_id")
+    p.add_argument("--port", type=int, default=8773)
+    p.add_argument("--origin", help="HTTPS site of the project reverse proxy")
     p = sub.add_parser("export-skills"); p.add_argument("destination")
     p = sub.add_parser("build-document", help="Build a project PDF from a JSON recipe or local CSV tables")
     p.add_argument("project_id"); p.add_argument("recipe", type=Path)
@@ -60,6 +67,10 @@ def main(argv: list[str] | None = None):
         if args.action == 'configure-cad':
             from .cad_conversion import configure
             print(json.dumps(configure(workspace.home,args.executable,args.version),ensure_ascii=False,indent=2));return
+        if args.action == "configure-normokontrol":
+            from .normokontrol import configure
+            print(json.dumps(configure(workspace.home, args.executable, args.script), ensure_ascii=False, indent=2))
+            return
         if args.action == 'cad-status':
             from .cad_conversion import converter_status
             print(json.dumps(converter_status(workspace.home),ensure_ascii=False,indent=2));return
@@ -104,6 +115,9 @@ def main(argv: list[str] | None = None):
             result = create_demo(workspace)
             from .construction.demo import create_engineering_demo
             create_engineering_demo(workspace)
+        elif args.action == "team":
+            from .team_http import serve
+            serve(workspace, args.project_id, args.port, args.origin); return
         elif args.action == "dashboard":
             from .dashboard import serve
             serve(workspace, args.port); return

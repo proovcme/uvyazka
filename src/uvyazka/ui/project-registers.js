@@ -88,9 +88,35 @@
     const savedKey = () => `uvyazka-register:${project}:${active}`;
     const filterMap = () => Object.fromEntries(filters.filter(row => row.key && row.value.trim()).map(row => [row.key,row.value]));
     const label = key => fields.find(item => item.id === key)?.label ?? key;
+
+    const partyLabels={issuer:'Выпустил',general_designer:'Генпроектировщик',sent_by:'Направил',addressed_to:'Получатель',work_release:'В производство работ'};
+    const partyKeys=Object.keys(partyLabels);
+    const valueFor=(row,key)=>row.cells[fields.findIndex(f=>f.id===key)];
+    function party(row,key){
+      const name=valueFor(row,key),id=valueFor(row,key+'_id');
+      if(!name)return '';
+      if(!id)return esc(name);
+      return `<a class="pc-organization" href="/?${esc(new URLSearchParams({project,pick:id}))}#participants">${esc(name)}</a>`;
+    }
+    function partyInfo(register,id,row,links){
+      const route=(pick,label)=>`<a href="/?${esc(new URLSearchParams({project,pick}))}#participants">${esc(label)} ↗</a>`;
+      if(['organizations','contacts','team'].includes(register))return route(id,'На схеме участников');
+      if(register==='meeting-actions')return `<a href="/?${esc(new URLSearchParams({project,task:id}))}#work">Открыть поручение ↗</a>`;
+      if(register!=='documents')return '';
+      const named=new Set(partyKeys.map(k=>valueFor(row,k+'_id')).filter(Boolean));
+      const firms=links.filter(l=>l.register_id==='organizations'&&!named.has(l.row_id));
+      const lines=partyKeys.filter(k=>valueFor(row,k)).map(k=>`<div><small>${partyLabels[k]}</small>${party(row,k)}</div>`);
+      for(const f of firms)lines.push(`<div><small>${esc(f.basis)}</small>${route(f.row_id,f.name)}</div>`);
+      if(!valueFor(row,'issuer'))lines.unshift('<div><small>Выпустил</small>Не установлено</div>');
+      const basis=valueFor(row,'issuer_basis');
+      return `<section class="pc-origin"><h3>${esc(valueFor(row,'file'))}</h3><div>${lines.join('')}</div>
+        ${basis?`<details><summary>Основание</summary><p>${esc(basis)}</p></details>`:''}</section>`;
+    }
+
     function defaultColumns(keys) {
       const auxiliary = new Set(['object_id','file_id','original_id','original','basis','verification']);
-      const important = ['object','file','subject','name','package'];
+      const important = ['object','file','issuer','general_designer','sent_by','subject','name','package'];
+      for(const key of partyKeys)auxiliary.add(key+'_id');
       const available = fields.map(field=>field.id);
       return [...new Set([...keys,...important.filter(key=>available.includes(key)),
         ...available.filter(key=>!auxiliary.has(key))])];
@@ -116,7 +142,7 @@
 
     function persist() {
       if (!active || !fields.length) return;
-      try { localStorage.setItem(savedKey(), JSON.stringify({groups,visible,filters,sortBy,descending})); }
+      try { localStorage.setItem(savedKey(), JSON.stringify({groups,visible,filters,sortBy,descending,partyColumns:true})); }
       catch { /* The register remains usable without local storage. */ }
     }
 
@@ -182,7 +208,7 @@
         return headers + '<tr>' + ordered.map((column,i) => {
           const value = active==='contract-totals'&&fields[column].id==='amount'&&typeof row.cells[column]==='number'
             ? new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(row.cells[column]) : asText(row.cells[column]);
-          const content = value === '' ? '—' : esc(value);
+          const content = active==='documents'&&partyKeys.includes(fields[column].id)&&value?party(row,fields[column].id):value === '' ? '—' : esc(value);
           const viewer = active==='bim-models'&&i===linkIndex ? modelViewerLink(row) : '';
           return i === linkIndex
             ? `<td><button class="project-register-row" type="button" data-row="${index}" title="${esc(value)}">${content}</button>${viewer?`<a class="project-register-open" href="${esc(viewer)}">Открыть в 3D</a>`:''}</td>`
@@ -224,6 +250,8 @@
           groups = Array.isArray(stored.groups) ? keep(stored.groups) : data.group_by;
           visible = keep(stored.visible);
           if (!visible.length) visible = defaultColumns(groups);
+          else if(active==='documents'&&!stored.partyColumns&&keys.has('issuer')&&!visible.includes('issuer'))
+            visible.splice(visible.indexOf('file')+1,0,'issuer');
           filters = Array.isArray(stored.filters) ? stored.filters.filter(row=>keys.has(row.key)&&typeof row.value==='string') : [];
           sortBy = keys.has(stored.sortBy) ? stored.sortBy : '';
           descending = stored.descending===true;
@@ -464,21 +492,35 @@
       catch(error) { if (register===active) status.textContent=error.message; return; }
       if (register!==active||!root.isConnected) return;
       const row = picked.row;
-      const detail = fields.map((field,i)=>[field.label,asText(row.cells[i])]).filter(([,value])=>value!=='');
+      const detail = fields.map((field,i)=>[field.label,asText(row.cells[i]),field.id])
+        .filter(([, ,key])=>register!=='documents'||!(key==='issuer_basis'||partyKeys.some(k=>key===k||key===k+'_id'))).filter(([,value])=>value!=='');
       const attachments = row.sources.map((source,index) => `<dl>${Object.entries(source).filter(([,value])=>value!=null&&value!=='').map(([key,value])=>
         `<dt>${esc(sourceNames[key]||key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
         ${source.path ? `<button type="button" data-evidence="${index}" data-record="${esc(id)}">Читать фрагмент</button>
         <pre data-fragment="${index}" hidden></pre>` : ''}`).join('');
       const sourcePage = row.sources.find(source=>source.path===row.source_path&&Number.isInteger(source.page))?.page;
-      const pdf = row.doc_id&&row.sha256&&row.extension==='.pdf'
-        ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:row.doc_id,sha256:row.sha256}) + (sourcePage?'#page='+sourcePage:'') : '';
+      let viewRow=row;
+      const verified=picked.related.find(l=>l.register_id==='document-copies'&&l.row_id===id);
+      if(verified&&register==='documents'&&!row.source_changed){
+        try{
+          const source=await request('record',{register_id:'document-copies',row_id:id});
+          const copy=source.row;
+          if(register!==active||!root.isConnected)return;
+          if(copy.doc_id&&copy.sha256&&copy.extension==='.pdf'&&!copy.source_changed&&
+             copy.sources.some(s=>s.sha256===copy.sha256&&s.path===copy.source_path))viewRow=copy;
+        }catch{ /* The original record stays visible even if the copy is unavailable. */ }
+      }
+      const pdf = viewRow.doc_id&&viewRow.sha256&&viewRow.extension==='.pdf'
+        ? '/api/pdf?' + new URLSearchParams({project_id:project,doc_id:viewRow.doc_id,sha256:viewRow.sha256}) + (sourcePage?'#page='+sourcePage:'') : '';
       const showDates = ['objects','packages'].includes(register);
       const dated = showDates ? picked.related.filter(link=>link.schedule) : [];
       const byRegister = new Map();
       for (const link of picked.related.filter(link=>!showDates||!link.schedule)) {
         const params = new URLSearchParams({project,register:link.register_id,record:link.row_id});
         if(link.schedule)params.set('plan',link.register_id);
-        const href = '/?' + params + '#registers';
+        const href = ['contacts','team','organizations'].includes(link.register_id)
+          ? '/?'+new URLSearchParams({project,pick:link.row_id})+'#participants'
+          : '/?' + params + '#registers';
         if(!byRegister.has(link.register_title))byRegister.set(link.register_title,[]);
         byRegister.get(link.register_title).push(`<li><a href="${esc(href)}">${esc(link.name)}</a><small>${esc(link.basis)}</small></li>`);
       }
@@ -510,12 +552,13 @@
         <a href="/api/project-schedules/source?${esc(new URLSearchParams({project_id:project,register_id:register}))}">Скачать исходный график</a></div>`;
       find('dialog-body').innerHTML = `
         ${saved ? '<p class="project-classification-feedback" role="status">Изменения сохранены.</p>' : ''}
+        ${partyInfo(register,id,row,picked.related)}
         ${onPlan ? '<div class="project-register-record-actions">'+onPlan+'</div>' : ''}
         ${register==='objects' ? '<div data-object-work></div>' : ''}
         ${taskLinks}
         ${viewer ? `<p><a class="button" href="${esc(viewer)}">Открыть модель в 3D-вьювере</a></p>`
           : register==='bim-models' ? '<p>Для открытия в 3D нужен доступный зарегистрированный файл RVT, IFC, NWD или NWC.</p>' : ''}
-        ${pdf ? `<p><a class="button" data-open-pdf data-filename="${esc(row.source_path?.split('/').pop() || 'Документ.pdf')}" href="${esc(pdf)}">Открыть PDF${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
+        ${pdf ? `<p><a class="button" data-open-pdf data-filename="${esc(row.source_path?.split('/').pop() || 'Документ.pdf')}" href="${esc(pdf)}">Открыть PDF${viewRow===row?'':' · проверенная копия'}${sourcePage?', стр. '+sourcePage:''}</a></p>` : ''}
         ${editable ? `<div data-classification>${classificationAction}<p data-classification-open-error role="alert" hidden></p></div>` : ''}
         ${window.uvTeam?'':dated.length ? linkedSchedule(dated,project) : showDates ? '<p>Подтверждённых задач в графиках пока нет.</p>' : ''}
         <dl>${detail.map(([key,value])=>`<dt>${esc(key)}</dt><dd>${/^https:\/\/[^\s]+$/i.test(value)

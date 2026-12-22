@@ -10,7 +10,7 @@ REGISTERS = ("site-plan", "objects", "project-roles", "organizations", "team",
 def overview(workspace, project_id):
     workspace.project(project_id)
     data = {key: [] for key in REGISTERS}
-    data.update(links=[], participants=[], assignments=[], partners=[], object_library=True)
+    data.update(links=[], participants=[], assignments=[], partners=[], object_library=True, object_links={})
     with connection(workspace.db_path(project_id), readonly=True) as db:
         db.execute("begin")
         tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
@@ -37,6 +37,12 @@ def overview(workspace, project_id):
                                       page=record.get("page") or source.get("page", 1))
                 data[key].append(record)
         if "project_register_links" in tables:
+            for record, kind in db.execute("""
+                    select left_row,right_register from project_register_links where left_register='objects'
+                    and right_register in ('documents','organizations','contacts','team')
+                    union select right_row,left_register from project_register_links where right_register='objects'
+                    and left_register in ('documents','organizations','contacts','team')"""):
+                data["object_links"].setdefault(record, []).append(kind)
             roles = {r["id"]:r["organization_id"] for r in data["project-roles"] if r.get("organization_id")}
             for record, kind, company, basis in db.execute(
                     """select left_row,left_register,right_row,basis from project_register_links

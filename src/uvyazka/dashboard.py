@@ -144,6 +144,9 @@ def make_handler(workspace: Workspace):
                     from .team_http import admin_view
                     return self.send(admin_view(workspace, project_id, uploads.token))
                 if request.path == '/api/project-diagrams':
+                    if q.get("section") == "events":
+                        from .project_events import timeline
+                        return self.send(timeline(workspace, project_id))
                     from .project_diagrams import overview
                     return self.send(overview(workspace, project_id))
                 if request.path.startswith('/api/project-schedules/'):

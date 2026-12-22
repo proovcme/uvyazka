@@ -107,6 +107,16 @@ def team_handler(workspace, project, origin=None):
                 if req.path=='/':
                     return self.send(_LOGIN,'text/html; charset=utf-8')
                 return self._deny(401)
+            if user['role']=='scoped':
+                if req.path=='/':
+                    return self.send(_LOGIN.replace('id="team-login"', 'id="team-scope"'),
+                                     'text/html; charset=utf-8')
+                if req.path=='/api/scope' and not req.query:
+                    try:
+                        return self.send(dict(**access.scoped_rows(user), name=user['name'], write_token=user['csrf']))
+                    except ValueError:
+                        return self._deny()
+                return self._deny()
             if req.path=='/' or re.fullmatch(r'/[a-z0-9-]+\.(js|css)',req.path):
                 return super().do_GET()
             public={k:user[k] for k in ('login','name','role')}

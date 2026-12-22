@@ -12,7 +12,7 @@ from uuid import uuid4
 from .core import digest, encode
 from .document_tables import bounded, fingerprint, number
 from .engineering_work import EngineeringWork, identifier
-from .engineering_calculations import LABELS, METHODS
+from .engineering_calculations import LABELS, METHODS, PIPE_NETWORK_METHOD
 from .engineering_table_layout import FORMATS, MAX_BYTES, MM, SCHEMA as TABLE_SCHEMA, draw_table, normalize_tables
 
 LAYOUT='engineering-review-layout-v1'
@@ -299,15 +299,34 @@ class EngineeringDocuments:
                 return str(value)
 
             def label(name):
+                group, _, element_id = name.partition('.')
+                if element_id and group in network_labels:
+                    return f'{network_labels[group]} {element_id}'
                 return LABELS.get(name,'Строка '+name[4:] if name.startswith('row_') else name)
+
+            network_labels = {'node_pressure': 'Давление в узле', 'branch_mass_flow': 'Массовый расход в трубе',
+                              'branch_volume_flow': 'Объёмный расход в трубе'}
 
             for case in case_items:
                 start('A4',case['title'])
                 paragraph('Основание: '+case['basis'])
                 paragraph('Метод: '+METHODS[case['data']['method']]['title'])
                 paragraph('Рабочий расчёт. Применимость исходных данных и критериев требует проверки.')
-                for name,value in case['data']['normalized_inputs'].items():
-                    paragraph(label(name)+': '+display(value))
+                inputs = case['data']['normalized_inputs']
+                if case['data']['method'] == PIPE_NETWORK_METHOD:
+                    source = inputs['source']
+                    paragraph(f"Вода {display(inputs['temperature'])}, источник {source['node']}, "
+                              f"давление {display(source['pressure'])}")
+                    for node in inputs['nodes']:
+                        paragraph(f"Узел {node['id']}, отметка {display(node['elevation'])}, "
+                                  f"отбор {display(node['demand'])}")
+                    for pipe in inputs['pipes']:
+                        paragraph(f"Труба {pipe['id']} ({pipe['from_node']} → {pipe['to_node']}), "
+                                  f"длина {display(pipe['length'])}, диаметр {display(pipe['diameter'])}, "
+                                  f"шероховатость {display(pipe['roughness'])}, Σζ {display(pipe['local_loss'])}")
+                else:
+                    for name,value in inputs.items():
+                        paragraph(label(name)+': '+display(value))
                 if case['data']['method']=='sum_products':
                     for index,row in enumerate(case['data']['inputs']['rows'],1):
                         paragraph('Строка '+str(index)+': '+str(row['quantity'])+' × '+display(row['unit_value']))

@@ -135,6 +135,14 @@ def test_diagram_registers(workspace):
     registers.save('objects','Объекты',[dict(id='object', label='Название')],
                    [dict(id="unit",cells=['Цех'])],expected_revision=0)
     assert overview(workspace,"test")['objects']==[dict(id='unit',object='Цех')]
+    registers.save('bim-models','Models',[dict(id='file', label='File')],
+                   [dict(id="sample",cells=['sample.ifc'])],expected_revision=0)
+    registers.replace_links("bim-models","objects",
+                            [dict(left_row="sample",right_row="unit",basis="Model register")])
+    assert "model_links" not in overview(workspace,"test")
+    plan = overview(workspace,"test",models=True)
+    assert plan["model_links"] == {"sample":["unit"]}
+    assert plan["offline_roots"] == []
 
 def test_timeline_sources(workspace):
     from uvyazka.project_events import timeline

@@ -124,6 +124,7 @@ def make_handler(workspace: Workspace):
                 static.update({'/file-register.js': ('file-register.js','text/javascript'), '/file-register.css': ('file-register.css','text/css')})
                 static.update({'/project-registers.js': ('project-registers.js', 'text/javascript'),
                                '/project-registers.css': ('project-registers.css', 'text/css')})
+                static['/equipment-kit.js'] = ('equipment-kit.js', 'text/javascript')
                 static.update({'/meeting-work.js': ('meeting-work.js', 'text/javascript'),
                                '/meeting-work.css': ('meeting-work.css', 'text/css')})
                 static.update({"/search.js": ("search.js", "text/javascript"), "/search.css": ("search.css", "text/css")})
@@ -148,7 +149,7 @@ def make_handler(workspace: Workspace):
                         from .project_events import timeline
                         return self.send(timeline(workspace, project_id))
                     from .project_diagrams import overview
-                    return self.send(overview(workspace, project_id))
+                    return self.send(overview(workspace, project_id, models=q.get("section") == "models"))
                 if request.path.startswith('/api/project-schedules/'):
                     from .project_schedule import serve_get as schedule_get
                     return schedule_get(self, workspace, uploads.token, request.path, q)

@@ -6,6 +6,10 @@ from .project_structure import ProjectStructure
 def serve_get(handler,workspace,token,path,q):
     if not path.startswith('/api/structure/'):return False
     if path=='/api/structure/config':handler.send({'write_token':token});return True
+    if path=='/api/structure/equipment-kit':
+        from .equipment_kit import EquipmentKit
+        handler.send(EquipmentKit(workspace,q['project_id']).get(q['object_id'],q.get('run_id')))
+        return True
     service=ProjectStructure(workspace,q['project_id'])
     if path=='/api/structure/report':
         from .review_report import ReviewReport
@@ -38,7 +42,7 @@ def serve_get(handler,workspace,token,path,q):
 
 
 def serve_post(handler,workspace,path,q):
-    if path not in {'/api/structure/build','/api/structure/review','/api/structure/analysis','/api/structure/task-create','/api/structure/task-update','/api/structure/task-conclusion'}:raise ValueError('Unknown structure action')
+    if path not in {'/api/structure/build','/api/structure/review','/api/structure/analysis','/api/structure/task-create','/api/structure/task-update','/api/structure/task-conclusion','/api/structure/equipment-kit'}:raise ValueError('Unknown structure action')
     if handler.headers.get('Transfer-Encoding') or handler.headers.get('Content-Type','').split(';')[0]!='application/json':
         raise ValueError('JSON with Content-Length required')
     length=int(handler.headers.get('Content-Length',0))
@@ -48,6 +52,12 @@ def serve_post(handler,workspace,path,q):
     def reject(value):raise ValueError('Nonfinite JSON value: '+value)
     body=json.loads(raw,parse_constant=reject)
     if not isinstance(body,dict):raise ValueError('JSON object required')
+    if path=='/api/structure/equipment-kit':
+        from .equipment_kit import EquipmentKit
+        if set(body) != {'object_id','profile','sources'}:
+            raise ValueError('Укажите объект, группу оборудования и три источника')
+        handler.send(EquipmentKit(workspace,q['project_id']).run(**body))
+        return
     service=ProjectStructure(workspace,q['project_id'])
     if path in {'/api/structure/task-create','/api/structure/task-update','/api/structure/task-conclusion'}:
         from .review_work import ReviewWork

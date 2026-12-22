@@ -340,6 +340,12 @@ def main():
     if importlib.util.find_spec("ifcopenshell"):
         import numpy
         import ifcopenshell
+    if importlib.util.find_spec("pandapipes"):
+        try:
+            import pandapipes
+        except ImportError:
+            # The calculation reports an unavailable solver without disabling other tools.
+            pass
     build_server().run(transport="stdio")
 
 

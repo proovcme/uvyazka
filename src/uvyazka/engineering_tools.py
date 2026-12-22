@@ -12,9 +12,9 @@ def register_tools(mcp,workspace):
 
     @mcp.tool(annotations=read)
     def list_engineering_methods() -> dict:
-        """List implemented engineering kernels, exact input units/domains, assumptions,
-        coverage and pinned ru-aec skill links. No automatic normative threshold or
-        complete coupled-network design. Read before running a calculation."""
+        """List implemented engineering kernels, including optional Pandapipes water networks.
+        Read exact inputs, units, domains, coverage and pinned ru-aec skill links before calculating.
+        Normative criteria are supplied by the caller."""
         return catalog()
 
     @mcp.tool(annotations=write)
@@ -46,6 +46,19 @@ def register_tools(mcp,workspace):
         Generated working layouts still need applicable SPDS form/font/symbol review;
         PDF tests report only their exact selected pages and explicit criteria."""
         return schema()
+
+    @mcp.tool(annotations=write)
+    async def run_rd_norm_control(project_id: str, check_id: str, doc_id: str, sha256: str,
+                                  request_id: str, expected_revision: int = 0, reason: str = "") -> dict:
+        """Check one registered RD PDF with the locally configured Нормоконтроль ПСД.
+        Pin the source SHA-256. Saves a versioned document_check with remark codes,
+        physical PDF pages, stamped sheet numbers where readable, and normative references.
+        Read it back using get_engineering_work(kind="document_check", item_id=check_id).
+        The report contains automated observations for review."""
+        from .normokontrol import run
+
+        return await asyncio.to_thread(run, workspace, project_id, check_id, doc_id, sha256,
+                                       request_id, expected_revision, reason)
 
     @mcp.tool(annotations=write)
     async def build_engineering_document(project_id:str,document_id:str,title:str,metadata:dict,

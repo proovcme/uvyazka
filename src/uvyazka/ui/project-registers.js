@@ -291,6 +291,7 @@
       const selected = new Map();
       const route = (screen, params = {}) => '/?' + new URLSearchParams({project,...params}) + '#'+screen;
       container.innerHTML = `<section class="project-object-work"><h3>Сверки и вопросы</h3><div data-object-tasks role="status">Читаем очередь проверок…</div>
+        <div data-equipment-kit></div>
         <details data-create-review><summary>Начать сверку</summary>
           <form class="project-object-review-form"><label>Вопрос для сверки<input name="title" required maxlength="300"></label>
             <label>Что входит в проверку<textarea name="scope" required maxlength="6000"></textarea></label>
@@ -307,6 +308,7 @@
           <div data-files aria-live="polite">Читаем список связанных документов…</div>
           <p data-files-error role="alert"></p><button type="button" data-more-files hidden>Показать ещё документы</button></section>`;
       const get = selector => container.querySelector(`[data-${selector}]`);
+      if(!window.uvTeam)window.UvyazkaEquipmentKit.mount(get('equipment-kit'),project,objectId);
       const more = get('more-files');
       const form = get('create-review').querySelector('form');
       const submit = form.querySelector('button[type="submit"]');

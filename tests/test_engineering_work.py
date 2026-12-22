@@ -19,6 +19,54 @@ def q(value,unit):return {'value':str(value),'unit':unit}
 def electrical():return {'input_power':q(12,'kW'),'voltage':q(400,'V'),'power_factor':q(.8,'1'),'phases':3}
 
 
+def water_network():
+    return {
+        'temperature': q(20, '°C'),
+        'source': {'node': 'A', 'pressure': q(300, 'kPa')},
+        'nodes': [{'id': key, 'elevation': q(0, 'm'), 'demand': q(demand, 'l/s')}
+                  for key, demand in [('A', 0), ('B', 0), ('C', 0.6), ('D', 0.4)]],
+        'pipes': [
+            {'id': key, 'from_node': start, 'to_node': end, 'length': q(20, 'm'),
+             'diameter': q(diameter, 'mm'), 'roughness': q(0.1, 'mm'), 'local_loss': q(1, '1')}
+            for key, start, end, diameter in [('AB', 'A', 'B', 50), ('BC', 'B', 'C', 32), ('DB', 'D', 'B', 32)]
+        ],
+    }
+
+
+def test_pandapipes_network_reopens_with_inputs_outputs_and_solver(project):
+    pytest.importorskip('pandapipes')
+    workspace, _, _ = project
+    inputs = water_network()
+    args = dict(calculation_id='water-test', title='Synthetic water network',
+                method='pandapipes_water_network', inputs=inputs, basis='Steady-state installation test',
+                sources=[], assumptions=['All network data is synthetic'], request_id='water-test-1',
+                reported_results={'branch_volume_flow.DB': {**q(-0.4, 'l/s'), 'tolerance': q(1e-6, 'l/s')}})
+    work = EngineeringWork(workspace, 'p')
+    first = work.run(**args)
+    assert work.run(**args)['revision'] == 1
+    item = EngineeringWork(Workspace(workspace.home), 'p').get(
+        'calculation', 'water-test', revision=1)['items'][0]
+    assert item['method_current']
+    assert item['data'] == first['data']
+    assert item['data']['inputs'] == inputs
+    assert item['data']['solver']['converged']
+    assert item['data']['reported_comparisons'][0]['status'] == 'matches'
+    results = item['data']['results']
+    flows = {key: float(results[f'branch_volume_flow.{key}']['value']) for key in ('AB', 'BC', 'DB')}
+    assert flows == pytest.approx({'AB': 1.0, 'BC': 0.6, 'DB': -0.4})
+    pressures = {key: float(results[f'node_pressure.{key}']['value']) for key in ('A', 'B', 'C', 'D')}
+    assert pressures['A'] == pytest.approx(300)
+    assert pressures['A'] > pressures['B'] > max(pressures['C'], pressures['D'])
+    assert pressures['C'] > 0 and pressures['D'] > 0
+
+
+def test_network_with_disconnected_node_is_rejected_before_solving():
+    inputs = water_network()
+    inputs['pipes'].pop()
+    with pytest.raises(ValueError, match='disconnected.*D'):
+        calculate('pandapipes_water_network', inputs)
+
+
 def test_typed_methods_and_intermediate_physical_results():
     result=calculate('electrical_current',electrical())
     assert float(result['results']['current']['value'])==pytest.approx(12000/(math.sqrt(3)*400*.8))
@@ -204,9 +252,11 @@ def test_stdio_calculate_build_check_and_restart(project):
     mcp=pytest.importorskip('mcp')
     from mcp.client.stdio import stdio_client
     import asyncio
+    import importlib.util
     import os
     import sys
     w,_,_=project
+    has_pandapipes = importlib.util.find_spec('pandapipes') is not None
 
     async def exercise():
         params=mcp.StdioServerParameters(command=sys.executable,args=['-m','uvyazka.server'],
@@ -221,13 +271,18 @@ def test_stdio_calculate_build_check_and_restart(project):
                         return json.loads(response.content[0].text)
                     if first:
                         methods=await call('list_engineering_methods')
-                        assert len(methods['methods'])==10
+                        assert {'electrical_current', 'pandapipes_water_network'} <= {
+                            method['method'] for method in methods['methods']}
                         listed={t.name:t for t in (await session.list_tools()).tools}
                         assert listed['get_engineering_work'].annotations.readOnlyHint
                         assert not listed['build_engineering_document'].annotations.readOnlyHint
                         await call('run_engineering_calculation',project_id='p',calculation_id='protocol',
                             title='Синтетический расчёт',method='electrical_current',inputs=electrical(),
                             basis='Synthetic protocol test',assumptions=['Synthetic inputs'],request_id='protocol-run')
+                        if has_pandapipes:
+                            await call('run_engineering_calculation',project_id='p',calculation_id='protocol-network',
+                                title='Синтетическая сеть',method='pandapipes_water_network',inputs=water_network(),
+                                basis='Synthetic protocol test',assumptions=['Synthetic inputs'],request_id='protocol-network-run')
                         schema = await call('engineering_document_schema')
                         assert schema['formats']['A4'] == [210, 297]
                         assert schema['tables']['max_rows_total'] >= 1351
@@ -239,6 +294,13 @@ def test_stdio_calculate_build_check_and_restart(project):
                     else:
                         saved=await call('get_engineering_work',project_id='p',kind='calculation',item_id='protocol')
                         assert saved['items'][0]['data']['inputs']==electrical()
+                        if has_pandapipes:
+                            saved_network = await call('get_engineering_work', project_id='p',
+                                                       kind='calculation', item_id='protocol-network')
+                            network = saved_network['items'][0]['data']
+                            assert network['inputs'] == water_network()
+                            assert float(network['results']['branch_volume_flow.AB']['value']) == pytest.approx(1)
+                            assert float(network['results']['node_pressure.A']['value']) == pytest.approx(300)
                         report = await call('get_engineering_work',project_id='p',kind='document',item_id='protocol-report')
                         table_page = next(page['page_number'] for page in report['items'][0]['data']['generation']['pages']
                                           if 'table' in page)

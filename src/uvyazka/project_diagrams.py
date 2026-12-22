@@ -7,7 +7,7 @@ REGISTERS = ("site-plan", "objects", "project-roles", "organizations", "team",
              "contacts", "design-responsibilities", "design-materials")
 
 
-def overview(workspace, project_id):
+def overview(workspace, project_id, *, models=False):
     workspace.project(project_id)
     data = {key: [] for key in REGISTERS}
     data.update(links=[], participants=[], assignments=[], partners=[], object_library=True, object_links={})
@@ -19,6 +19,17 @@ def overview(workspace, project_id):
                 "select name,organization,role,process from file_register_participants where kind='person'")]
         if "project_registers" not in tables:
             return data
+        if models:
+            data["model_links"] = {}
+            roots = workspace.source_roots(project_id, _db=db)
+            data["offline_roots"] = [alias for alias, root in roots.items() if not root.is_dir()]
+            if "project_register_links" in tables:
+                for model, obj in db.execute("""
+                        select left_row,right_row from project_register_links
+                          where left_register='bim-models' and right_register='objects'
+                        union select right_row,left_row from project_register_links
+                          where right_register='bim-models' and left_register='objects'"""):
+                    data["model_links"].setdefault(model, []).append(obj)
         for key in REGISTERS:
             meta = db.execute("select fields from project_registers where id=?", (key,)).fetchone()
             if not meta:

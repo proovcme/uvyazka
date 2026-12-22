@@ -76,12 +76,12 @@ function drawing(host, pins, pdf, choose) {
       b.hidden=!show.has(pin);
       if(b.hidden)continue;
       const x=bw*pin.x/100,y=bh*pin.y/100;
-      const half=Math.max(12,6+String(pin.position).length*3.4);
+      const half=Math.max(12,6+b.textContent.length*3.4);
       const near=placed.some(pt=>Math.abs(pt.x-x)<half+pt.half+2&&Math.abs(pt.y-y)<24);
       const selected=ids(pin).includes(active);
       b.classList.toggle('compact',near&&!selected);
       b.setAttribute('aria-pressed',String(selected));
-      b.style.setProperty('--pin',pin.stage==='Уточнить'||String(pin.stage).includes('ранее')?'#945113':'#124d66');
+      b.style.setProperty('--pin',pin.tone||(pin.stage==='Уточнить'||String(pin.stage).includes('ранее')?'#945113':'#124d66'));
       placed.push({x,y,half:near?4:half});
     }
   }
@@ -102,6 +102,11 @@ function drawing(host, pins, pdf, choose) {
   const observer=new ResizeObserver(()=>{if(!canvas.isConnected)observer.disconnect();else paint()});
   observer.observe(canvas);
   return {update(rows,selected,focus){
+    for(const {pin,button} of markers)if(pin.badge!=null){
+      button.textContent=pin.badge;
+      button.title=pin.name+' · моделей '+pin.badge;
+      button.setAttribute('aria-label',button.title);
+    }
     show=new Set(rows);active=selected;
     const p=rows.find(p=>ids(p).includes(selected));
     if(focus&&p){
@@ -164,13 +169,13 @@ const icons={
 const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
 const family=r=>r.schedule?'schedule':({
   'project-comments':'comments','issue-history':'issues','object-origins':'origins',team:'people',contacts:'people','meeting-actions':'tasks',correspondence:'mail',objects:'sites',
-  documents:'files',organizations:'firms','design-responsibilities':'design','design-materials':'design',
+  documents:'files',organizations:'firms','design-responsibilities':'design','design-materials':'design','sharepoint-sources':'sharepoint',
   'budget-execution':'money',budget:'money','bim-models':'models','coordination-review':'review',
   'documentation-coordination':'review','rd-cim-approval':'review','sarex-scope-review':'review',
   'project-roles':'skip','site-plan':'skip','document-copies':'skip'
 })[r.register_id]||'other';
 const sectionNames={people:'Люди',files:'Документы',mail:'Переписка',tasks:'Поручения',comments:'Замечания',issues:'Выдача и проверка',sites:'Объекты',firms:'Организации',
-  design:'Дизайн',models:'Модели',review:'Сверка',schedule:'Сроки',money:'Договоры и бюджет',origins:'Основания',other:'Прочее'};
+  design:'Дизайн',models:'Модели',review:'Сверка',schedule:'Сроки',money:'Договоры и бюджет',origins:'Основания',sharepoint:'SharePoint',other:'Прочее'};
 function regroup(rows){
   const sections=group(rows,family);
   sections.delete('skip');
@@ -363,7 +368,7 @@ function mountDirectory(host,project,d,firms){
       ${p?preview('tasks',4,more)||preview('firms',3,more):preview('people',4,more)||'<p class="pc-empty">Нет подтверждённых контактов.</p>'}
       ${preview('sites',3,more)}${preview('design',2,more)}</div><div>
       ${preview('files',3,more)||'<p class="pc-empty">Нет прямой связи с документами.</p>'}
-      ${preview('mail',3,more)}${p?'':preview('tasks',2,more)}${preview('comments',2,more)}${preview('money',2,more)}</div></div>`;
+      ${preview('sharepoint',3,more)}${preview('mail',3,more)}${p?'':preview('tasks',2,more)}${preview('comments',2,more)}${preview('money',2,more)}</div></div>`;
     linkedTabs(main.querySelector('.pc-body'),sections,render,overview,sections.get(first)?.length?first:'summary');
   }
   function choose(f,p,first){
@@ -447,7 +452,7 @@ async function objectHub(parent,project,d,object){
       }).join('')}</div>
       <small>Число привязанных файлов. Ноль означает, что связь пока не установлена.</small>${review}
       <div class="pc-pair"><div>${preview('tasks')}${preview('comments')}${preview('mail')}${preview('review')}${preview('money')}${preview('origins')}</div>
-        <div>${preview('firms')}${preview('issues')}${preview('people')}${preview('design')}${preview('schedule')}</div></div>`;
+        <div>${preview('firms')}${preview('issues')}${preview('people')}${preview('design')}${preview('sharepoint')}${preview('schedule')}</div></div>`;
     };
     const initial=new URL(location.href).searchParams.get('connections');
     const update=(tab='summary')=>linkedTabs(body,sections,render,overview,tab);
@@ -492,11 +497,22 @@ async function fillParties(project,list,items){
   await Promise.all([load(),load(),load()]);
 }
 
+function planSwitch(project,models,pick,combined=false){
+  const scope=pick?{pick}:{};
+  return `<nav class="mp-switch" aria-label="Режим генплана">
+    <a data-objects href="${href(project,'site-plan',scope)}" ${!models?'aria-current="page"':''}>${icon('map')} Объекты</a>
+    <a data-models href="${href(project,'site-plan',{...scope,mode:'models'})}" ${models&&!combined?'aria-current="page"':''}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>3D-модели</a>
+    ${window.uvTeam?'':`<a data-combined href="${href(project,'site-plan',{mode:'models',display:'combined'})}" ${combined?'aria-current="page"':''}>Сводный 3D</a>`}
+  </nav>`;
+}
+
 export async function mount(host,project,view){
   if(view==='events')return mountEvents(host,project);
   const plan=view==='site-plan', url=new URL(location.href);
   host.innerHTML='<p role="status">Читаем карточки проекта…</p>';
-  const response=await fetch('/api/project-diagrams?'+new URLSearchParams({project_id:project}));
+  const models=plan&&url.searchParams.get('mode')==='models';
+  const response=await fetch('/api/project-diagrams?'+new URLSearchParams({project_id:project,...(models?{section:'models'}:{})}));
   if(!response.ok)throw Error('Не удалось прочитать данные проекта.');
   const d=await response.json();if(!host.isConnected)return;
   const firms=companies(d), pins=d['site-plan'].filter(p=>[p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100));
@@ -505,6 +521,7 @@ export async function mount(host,project,view){
   const teams=byId(firms);
   const record=(reg,id,title)=>`<a href="/?${esc(new URLSearchParams({project,register:reg,record:id}))}#registers">${esc(title)} ↗</a>`;
   const pdf=(r,image=false)=>(image?'/api/page-image?':'/api/pdf?')+new URLSearchParams({project_id:project,doc_id:r.doc_id,sha256:r.sha256,page:r.page,detail:'plan'})+(image?'':'#page='+r.page);
+  if(models)return mountPlanModels(host,project,d,pins,pdf,url);
   const related=(zone,k)=>d.links.filter(([z,t])=>z===zone&&k===t).map(l=>l[2]);
   const zoneList=(id,key)=>[...zones.values()].filter(z=>related(z.id,key).includes(id));
   const pinFor=id=>pins.find(p=>ids(p).includes(id));
@@ -514,6 +531,7 @@ export async function mount(host,project,view){
   const route=(v,k)=>'/?'+esc(new URLSearchParams({project,pick:k}))+'#'+v;
   const options=groups.map(s=>`<option value="${esc(s)}">${esc('Этап '+s)}</option>`).join('');
   host.innerHTML=`<section class="dg">
+    ${planSwitch(project,false,url.searchParams.get('pick'))}
     <div class="dg-tools"><input type="search" aria-label="Поиск по схеме" placeholder="Номер, здание или вопрос">
     <select aria-label="Фильтр"><option value="">Все этапы</option>${options}<option value="_">Без позиции</option></select>
     <select data-gaps aria-label="Проверка прямых связей" title="Проверка прямых связей с карточкой объекта">
@@ -632,6 +650,7 @@ export async function mount(host,project,view){
   }
   function choose(id,focus){
     active=all.find(r=>r.id===id);
+    get('.mp-switch a[data-models]').href='/?'+new URLSearchParams({project,mode:'models',...(active?{pick:active.id}:{})})+'#site-plan';
     if(active&&!matches.includes(active)){q.value='';filter.value='';gaps.value=''}
     const loc=new URL(location.href);
     loc.searchParams.delete('docs');loc.searchParams.delete('connections');
@@ -1128,4 +1147,463 @@ async function mountEvents(host,project){
   older.onclick=()=>load('older');
   refresh.onclick=()=>load();
   await load();
+}
+
+async function modelCatalog(project,d){
+  const models=[...(await supportRows(project,'bim-models')).values()];
+  const refs=d.model_links||Object.create(null);
+  if(!d.model_links){
+    // Multi-object rows on older servers have no single object_id.
+    const queue=models.filter(m=>!m.object_id);
+    async function worker(){
+      while(queue.length){
+        const id=queue.shift().id;
+        const {related}=await readCard(project,'bim-models',id);
+        refs[id]=related.filter(r=>r.register_id==='objects').map(r=>r.row_id);
+      }
+    }
+    await Promise.all([worker(),worker(),worker()]);
+  }
+  const sites=byId(d.objects);
+  for(const m of models){
+    m.sites=[...new Set([m.object_id,...(refs[m.id]||[])])].map(id=>sites.get(id)).filter(Boolean);
+    const original=m.sources?.find(x=>x.path===m.source_path);
+    m.size=original?.size;
+    m.format=String(m.extension||m.format||'').replace(/^\./,'').toUpperCase();
+    m.file=m.file||m.name||m.source_path?.split('/').pop()||'Модель без названия';
+    const words=m.sites.map(s=>s.object+' '+s.position);
+    m.text=norm([m.file,m.object,m.designation,m.section,m.format,m.stage,m.review,m.source_folder,...words].join(' '));
+    const alias=m.source_path?.split('/')[0];
+    const maxMiB=['NWD','NWC'].includes(m.format)?512:2048;
+    if(!['IFC','RVT','NWD','NWC'].includes(m.format))m.warning='Формат не поддержан в 3D-вьювере';
+    else if(m.source_changed)m.warning='Изменилась редакция исходника';
+    else if(!m.doc_id)m.warning='Нет зарегистрированного исходника';
+    else if(m.size>maxMiB*1048576)m.warning=`Больше лимита вьювера (${maxMiB} МиБ)`;
+    else if(d.offline_roots?.includes(alias))m.warning='Папка исходника не подключена';
+    else if(!window.uvTeam){
+      const params={project,source_model:m.doc_id,model_record:m.id};
+      if(m.sha256)params.source_sha256=m.sha256;
+      m.viewer='/simulation/?'+new URLSearchParams(params);
+    }
+  }
+  return models;
+}
+
+async function savedModels(project){
+  if(window.uvTeam)return [];
+  const all=[];
+  let offset=0;
+  do{
+    const response=await fetch('/api/construction/models?'+new URLSearchParams({project_id:project,offset,limit:100}));
+    if(!response.ok)throw Error('Не удалось получить список 3D-сцен.');
+    const page=await response.json();
+    all.push(...page.items);offset=page.next_offset;
+  }while(offset);
+  return all.filter(m=>m.statistics?.meshes>0);
+}
+
+function modelRow(project,m,active){
+  const size=m.size==null?'':m.size<1048576?Math.ceil(m.size/1024)+' КБ':
+    (m.size/1048576).toLocaleString('ru',{maximumFractionDigits:1})+' МБ';
+  const meta=[m.section,m.design_stage,m.stage&&'Этап '+m.stage,
+    size].filter(Boolean);
+  const scope=active==='_'?{unplaced:'1'}:active?{pick:active}:{};
+  const saved=m.scenes.map(s=>{
+    const url=href(project,'site-plan',{mode:'models',display:'scenes',scene:s.model_id,...scope});
+    const label=m.sha256?'Сохранённая 3D-сцена':s.source_size_bytes!=null?'3D по имени и размеру':'3D с тем же именем';
+    return `<a class="mp-saved" href="${url}">${label}</a>`;
+  }).join('');
+  return `<article class="mp-row"><div><b>${esc(m.format)}</b><small>${esc(meta.join(' · '))}</small></div>
+    <a class="mp-file" href="${cardLink(project,'bim-models',m.id)}">${esc(m.file)}</a>
+    ${m.review&&m.review!=='Привязано'?`<small class="mp-warn">${esc(m.review)}</small>`:''}
+    ${!active||active==='_'?`<small>${esc(m.object||m.sites.map(o=>o.object).join(', ')||'Объект не установлен')}</small>`:''}
+    <div>${saved}${m.viewer?link(m.viewer,'3D из исходника'):''}
+      ${m.file_id?`<a href="${cardLink(project,'documents',m.file_id)}">Документ</a>`:''}
+      ${m.warning?`<small>${esc(m.warning)}</small>`:''}</div>
+    ${m.source_folder?`<details><summary>Источник</summary><small>${esc(m.source_folder)}</small></details>`:''}
+  </article>`;
+}
+
+function modelGallery(host,project,scenes,models,selected){
+  const controllers=new Map();
+  let active=selected,sequence=0;
+  const draw=()=>{
+    sequence++;
+    for(const c of controllers.values())c.abort();
+    controllers.clear();
+    const entries=active?scenes.filter(s=>s.model_id===active):scenes;
+    host.innerHTML=`<div class="mp-scene-head"><strong>Сохранённые сцены · ${scenes.length}</strong>
+      ${active?'<button data-all>← Все сцены</button>':''}
+      <small>У каждой сцены свой масштаб. Вращение мышью, масштаб колесом, перемещение с Shift.</small></div>
+      <div class="mp-gallery ${active?'mp-solo':''}">${entries.map(s=>{
+        const url='/simulation/?'+new URLSearchParams({project,model:s.model_id});
+        const stats=s.statistics;
+        return `<article class="mp-card">
+          <div class="mp-viewport">
+            <canvas tabindex="0" aria-label="3D · ${esc(s.name)}"></canvas>
+            <div class="mp-progress" role="status">Загружаем геометрию…</div>
+            <div class="mp-controls"><button data-orbit="1.25" aria-label="Увеличить">+</button>
+              <button data-orbit="0.8" aria-label="Уменьшить">−</button><button data-orbit="top">Сверху</button>
+              <button data-orbit="fit">Сбросить</button></div>
+          </div>
+          <div class="mp-caption"><strong>${esc(s.name)}</strong>
+            <small>Элементов с геометрией · ${esc(stats.meshes.toLocaleString('ru'))}${esc(({navis_geometry_subset:' · Частичная модель Navisworks',revit_geometry_subset:' · Частичная модель Revit',approximate_boxes:' · Условные габариты',federated_geometry:' · Сводная модель'})[s.geometry_kind])}${stats.geometry_errors?' · Ошибок геометрии '+esc(stats.geometry_errors):''}</small>
+            <div class="mp-related"></div>
+            <div class="mp-actions">${active?'':`<button data-scene="${esc(s.model_id)}">Развернуть</button>`}
+              ${link(url,'В 3D-вьювер')}</div>
+          </div></article>`;
+      }).join('')}</div>`;
+    const change=id=>{
+      active=id;
+      const u=new URL(location.href);
+      if(id)u.searchParams.set('scene',id);else u.searchParams.delete('scene');
+      history.replaceState(history.state,'',u);draw();
+    };
+    const back=host.querySelector('[data-all]');
+    if(back)back.onclick=()=>change('');
+    for(const btn of host.querySelectorAll('[data-scene]'))btn.onclick=()=>change(btn.dataset.scene);
+    const version=sequence;
+    const cards=[...host.querySelectorAll('.mp-card')];
+    const lazy=new IntersectionObserver(changes=>{
+      for(const row of changes){
+        const card=row.target,viewport=card.querySelector('.mp-viewport');
+        if(!row.isIntersecting){
+          if(controllers.has(card)){
+            controllers.get(card).abort();controllers.delete(card);
+            viewport.replaceWith(viewport.cloneNode(true));
+          }
+          continue;
+        }
+        if(controllers.has(card)||!card.isConnected||version!==sequence)continue;
+        const ctl=new AbortController(),scene=entries[cards.indexOf(card)];
+        controllers.set(card,ctl);
+        const status=viewport.querySelector('[role=status]');
+        status.hidden=false;status.textContent='Загружаем геометрию…';
+        import('/simulation/site-geometry.js').then(module=>{
+          if(!ctl.signal.aborted)return module.preview(viewport,project,scene,ctl.signal);
+        }).then(source=>{
+          if(!source||ctl.signal.aborted)return;
+          const matches=models.filter(m=>m.sha256?m.sha256===source.sha256:
+            m.file===source.filename&&m.size!=null&&m.size===source.size_bytes);
+          const related=card.querySelector('.mp-related');
+          const links=matches.map(m=>{
+            const scope=m.pins.length?{pick:m.pins[0].object_id}:{unplaced:'1'};
+            return `<a href="${cardLink(project,'bim-models',m.id)}">${esc(m.object||m.file)}</a>
+              · <a href="${href(project,'site-plan',{mode:'models',...scope})}">${m.pins.length?'На плане':'Без позиции'}</a>`;
+          });
+          related.innerHTML=links.length?`<small>${matches.every(m=>m.sha256)?'Совпала редакция':'По имени и размеру файла'}</small>${links.join(' · ')}`:'';
+        }).catch(e=>{
+          if(!ctl.signal.aborted)status.textContent=e.message?.startsWith('Для просмотра')?e.message:'Предпросмотр недоступен. Откройте сцену в 3D-вьювере.';
+        });
+      }
+    },{rootMargin:'250px'});
+    for(const card of cards)lazy.observe(card);
+    const cleanup=new MutationObserver(()=>{
+      if(host.isConnected&&version===sequence)return;
+      cleanup.disconnect();lazy.disconnect();
+      if(version===sequence){for(const c of controllers.values())c.abort();controllers.clear()}
+    });
+    cleanup.observe(document.body,{subtree:true,childList:true});
+  };
+  draw();
+}
+
+async function mountPlanModels(host,project,d,pins,pdf,url){
+  const pick=url.searchParams.get('pick')||'';
+  const combined=url.searchParams.get('display')==='combined'&&!window.uvTeam;
+  const base={mode:'models',...(pick?{pick}:url.searchParams.get('unplaced')?{unplaced:'1'}:{})};
+  host.innerHTML=`<section class="dg mp">
+    <div class="mp-head">${planSwitch(project,true,pick,combined)}
+      <nav class="mp-views" aria-label="Вид моделей"></nav></div>
+    <div class="mp-body"><p class="dg-note" role="status">Читаем все модели проекта…</p></div></section>`;
+  const body=host.querySelector('.mp-body'),nav=host.querySelector('.mp-views');
+  const [catalog,saved]=await Promise.allSettled([modelCatalog(project,d),savedModels(project)]);
+  if(!host.isConnected)return;
+  const models=catalog.value||[],scenes=(saved.value||[]).filter(scene=>scene.schema!=='UvyazkaSiteLayerBundle');
+  const owner=byId(d.objects),bySite=new Map();
+  for(const p of pins)for(const id of ids(p))bySite.set(id,p);
+  for(const m of models)m.pins=[...new Set(m.sites.map(s=>bySite.get(s.id)).filter(Boolean))];
+  const view=url.searchParams.get('display')==='scenes'&&!window.uvTeam;
+  nav.innerHTML=`<a href="${href(project,'site-plan',base)}" ${view||combined?'':'aria-current="page"'}>Каталог · ${catalog.value?models.length:'?'}</a>
+    ${window.uvTeam?'':`<a href="${href(project,'site-plan',{...base,display:'scenes'})}" ${view?'aria-current="page"':''}>3D-сцены · ${saved.value?scenes.length:'?'}</a>`}
+    <a href="${href(project,'registers',{register:'bim-models'})}">Реестр ↗</a>`;
+  if(combined)return combinedPlan(body,project,pins,pdf,models,saved,catalog);
+  if(view){
+    if(!scenes.length){
+      body.innerHTML=`<p class="dg-note">${saved.value?'Сохранённых сцен пока нет. Откройте модель из списка и сохраните её в проекте.':'Список сцен не загрузился. Обновите страницу.'}</p>`;
+      return;
+    }
+    const selected=scenes.find(s=>s.model_id===url.searchParams.get('scene'));
+    modelGallery(body,project,scenes,models,selected?.model_id);
+    return;
+  }
+  if(!models.length){
+    body.innerHTML=`<p class="dg-note">${catalog.value?'В реестре ещё нет моделей.':'Не удалось прочитать все страницы реестра моделей. Обновите страницу.'}</p>`;
+    return;
+  }
+  for(const model of models){
+    model.scenes=scenes.filter(s=>model.sha256?s.source_sha256===model.sha256:
+      s.name===model.file&&(s.source_size_bytes==null||s.source_size_bytes===model.size));
+  }
+  const options=key=>[...new Set(models.map(r=>r[key]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(b,'ru',{numeric:true}))
+    .map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
+  body.innerHTML=`<div class="dg-tools">
+      <input type="search" aria-label="Поиск модели" placeholder="Объект, позиция или имя файла">
+      <select aria-label="Этап"><option value="">Все этапы</option>${options('stage')}</select>
+      <select aria-label="Раздел"><option value="">Все разделы</option>${options('section')}<option value="_">Без раздела</option></select>
+      <select aria-label="Формат"><option value="">Все форматы</option>${options('format')}</select>
+      <button data-reset>Сбросить</button>
+    </div>
+    <div class="dg-grid"><div class="dg-main"></div><aside class="dg-side" aria-label="Модели на генплане"></aside></div>
+    <div class="mp-legend"><span>Цифра на плане показывает количество моделей</span>
+      <span class="mp-coverage" role="status"></span></div>`;
+  const get=s=>body.querySelector(s),side=get('.dg-side'),search=get('input');
+  const [stage,section,format]=body.querySelectorAll('select');
+  const chart=drawing(get('.dg-main'),pins,pdf,(id,focus)=>select(id,focus));
+  let active=owner.has(pick)?pick:url.searchParams.get('unplaced')?'_':'';
+  let limit=30;
+  function select(id,focus){
+    active=id;limit=30;
+    render(focus);
+    if(id&&matchMedia('(max-width:760px)').matches)side.scrollIntoView({block:'nearest'});
+  }
+  function render(focus=false,append=false){
+    const words=norm(search.value).split(/\s+/);
+    const list=models.filter(m=>(!format.value||m.format===format.value)&&(!stage.value||m.stage===stage.value)
+      &&(!section.value||(section.value==='_'?!m.section:m.section===section.value))&&words.every(w=>m.text.includes(w)));
+    const unplaced=list.filter(m=>!m.pins.length);
+    const point=bySite.get(active),site=owner.get(active);
+    const selected=!active?list:active==='_'?unplaced:list.filter(m=>point?.object_id===active?
+      m.pins.includes(point):m.sites.some(s=>s.id===active));
+    const visible=[];
+    for(const p of pins){
+      p.badge=list.filter(r=>r.pins.includes(p)).length;
+      p.tone=p.badge>=20?'#095670':'#087b72';
+      if(p.badge)visible.push(p);
+    }
+    chart.update?.(visible,active,focus);
+    get('.mp-coverage').textContent=`На плане · ${list.length-unplaced.length}   /   Позиций · ${visible.length}   /   Без позиции · ${unplaced.length}`;
+    const loc=new URL(location.href);
+    loc.searchParams.delete('pick');loc.searchParams.delete('unplaced');
+    if(site)loc.searchParams.set('pick',site.id);
+    if(active==='_')loc.searchParams.set('unplaced','1');
+    history.replaceState(history.state,'',loc);
+    const obj=site?{pick:site.id}:{};
+    host.querySelector('[data-objects]').href='/?'+new URLSearchParams({project,...obj})+'#site-plan';
+    nav.querySelector('a').href=loc;
+    if(!window.uvTeam){
+      const gallery=new URL(loc);gallery.searchParams.set('display','scenes');
+      nav.querySelectorAll('a')[1].href=gallery;
+    }
+    const title=site?site.object:active==='_'?'Без позиции':'Все модели';
+    const links=site?`<a href="${projectLink(project,'objects',site.id)}">Объект и документация ↗</a>`:'';
+    const byPin=visible.map(pin=>`<button data-pin="${esc(pin.object_id)}"><b>${esc(pin.position)}</b><span>${esc(pin.name)}</span><strong>${pin.badge}</strong></button>`).join('');
+    const caption=active?'← Все модели · '+list.length:'По объектам · '+visible.length;
+    const position=site&&point?'Поз. '+point.position+' · ':'';
+    side.innerHTML=`<div class="mp-summary">
+        ${active?`<button data-pin="">${esc(caption)}</button>`:''}
+        <h2>${esc(position+title)} <span>${selected.length}</span></h2>${links}
+        ${!active?`<div class="mp-index"><details><summary>${esc(caption)}</summary>${byPin}</details>
+          ${unplaced.length?`<button data-pin="_">Без позиции · ${unplaced.length}</button>`:''}</div>`:''}
+        ${point?.members?`<div class="mp-blocks">${ids(point).map(id=>`<button data-pin="${esc(id)}" aria-pressed="${active===id}">${esc(id===point.object_id?'Все блоки':owner.get(id)?.object)}</button>`).join('')}</div>`:''}
+        <small>${window.uvTeam?'Названия открывают карточки реестра.':'Для открытия исходника нужна подключённая папка. Сохранённые модели доступны в разделе «3D-сцены».'}</small>
+      </div>
+      <div class="mp-rows">${selected.slice(0,limit).map(m=>modelRow(project,m,active)).join('')||
+        '<p>Здесь нет моделей по выбранным условиям.</p>'}</div>
+      ${limit<selected.length?`<button data-load>Показать ещё · ${selected.length-limit}</button>`:''}`;
+    if(!append)side.scrollTop=0;
+  }
+  side.onclick=e=>{
+    const b=e.target.closest('button');
+    if(!b)return;
+    if(b.hasAttribute('data-pin'))select(b.dataset.pin,true);
+    if(b.hasAttribute('data-load')){const top=side.scrollTop;limit+=40;render(false,true);side.scrollTop=top}
+  };
+  search.oninput=stage.onchange=section.onchange=format.onchange=()=>{limit=30;render()};
+  get('[data-reset]').onclick=()=>{
+    search.value=stage.value=section.value=format.value='';select('',false);get('[data-zoom="0"]')?.click();
+  };
+  render(Boolean(pick));
+}
+
+async function combinedPlan(body,project,pins,pdf,models,saved,catalog){
+  const heading=document.querySelector('.heading p');
+  if(heading)heading.textContent='Общая сцена зданий и наружных сетей. Нажмите на подпись, чтобы приблизить модель.';
+  const first=pins[0];
+  const [placement,engine,review]=await Promise.all([
+    supportRows(project,'site-placement'),import('/simulation/site-overview.js'),
+    registry(project,'list').then(list=>list.registers.some(r=>r.id==='site-model-review')).catch(()=>false)
+  ]);
+  if(!body.isConnected)return;
+  const base=placement.get('base');
+  let frame;
+  try{frame=engine.makeFrame(base,first)}
+  catch(e){body.innerHTML=`<p class="dg-note">${esc(e.message)}</p>`;return}
+  const colors=['#0674bb','#008479','#8147b5','#b65607','#336489'];
+  const placements=new Map([...placement.values()].filter(r=>r.model_id).map(r=>[r.model_id,r]));
+  const pack=placement.get('bundle');
+  const layers=(saved.value||[]).filter(scene=>placements.has(scene.model_id)&&scene.schema!=='UvyazkaSiteLayerBundle').map((scene,i)=>{
+    const rule=placements.get(scene.model_id);
+    const kind=rule?.kind||'model',name=rule?.name||scene.name;
+    const networkColors=['#cb2850','#2b67ca','#05715e','#a93b92','#b45b00','#7051b2','#8c4840','#00768a','#9d3e2d'];
+    const networkIndex=kind==='network'?Array.from(placements.values()).filter(p=>p.kind==='network').findIndex(p=>p.model_id===scene.model_id):0;
+    const hex=kind==='network'?networkColors[Math.max(0,networkIndex)%networkColors.length]:kind==='terrain'?'#477648':colors[i%colors.length];
+    const color=hex.slice(1).match(/../g).map(s=>parseInt(s,16)/255);
+    const factor=rule?.factor??1;
+    const visible=kind==='model'||kind==='network';
+    return {scene,rule,kind,name,hex,color,factor,visible};
+  }).sort((a,b)=>Number(a.kind==='network')-Number(b.kind==='network')||a.name.localeCompare(b.name,'ru',{numeric:true}));
+  const many=layers.length>10;
+  const layerItem=(l,i)=>{
+    const href3=href(project,'site-plan',{mode:'models',display:'scenes',scene:l.scene.model_id});
+    const card=l.rule?.model_record;
+    const detail=l.rule?.basis||'Совмещение по общим координатам. Привязка требует проверки.';
+    return `<article class="sv-layer" style="--sv-tone:${l.hex}">
+        <label><input type="checkbox" ${l.visible?'checked':''} data-show="${i}"><strong>${esc(l.name)}</strong></label>
+        <button data-focus="${i}" disabled title="Приблизить слой" aria-label="Приблизить ${esc(l.name)}">⌖</button>
+        <small data-state>${l.visible?'Чтение геометрии…':'Слой выключен'}</small>
+        <label class="sv-earth" hidden><input type="checkbox"><span>Земляные работы</span></label>
+        ${!l.rule||l.factor!==1||l.rule?.status==='Масштаб предварительный'?`<small class="sv-caution">${esc(l.rule?.status||'Проверить привязку')}</small>`:''}
+        <details><summary>Источник</summary>
+          <a href="${href3}">${esc(l.scene.name)}</a><small>${esc(detail)}</small>
+          ${card?`<a href="${cardLink(project,'bim-models',card)}">Карточка модели ↗</a>`:''}
+        </details></article>`;
+  };
+  const labels=layers.map((l,i)=>`<button class="sv-tag" hidden style="--sv-tone:${l.hex}" data-focus="${i}">${esc(l.name)}${l.factor!==1||l.rule?.status==='Масштаб предварительный'?' *':''}</button>`).join('');
+  const points=pins.map(pin=>{
+    const refs=ids(pin);
+    const count=models.filter(m=>m.sites.some(s=>refs.includes(s.id))).length;
+    return `<a class="sv-point" hidden data-xy="${frame.width*pin.x/100},${frame.height*(1-pin.y/100)},0"
+      href="${href(project,'site-plan',{pick:pin.object_id,...(count?{mode:'models'}:{})})}"
+      title="${esc(pin.name)} · моделей ${count}">${esc(pin.position)}</a>`;
+  }).join('');
+  const types=[['model','Объекты'],['network','Наружные сети'],['terrain','Подложки'],['reference','Сравнение версий']].filter(([kind])=>layers.some(l=>l.kind===kind));
+  const n=layers.filter(l=>l.kind==='network').length;
+  body.innerHTML=`<div class="sv-layout">
+    <div class="sv-map">
+      <div class="sv-paper"><img alt="" draggable="false"></div>
+      <canvas tabindex="0" aria-label="Сводная модель. Стрелки поворачивают план, плюс и минус меняют масштаб."></canvas>
+      <div class="sv-flags">${points}${labels}</div>
+      <div class="sv-controls">
+        <button data-view="reset">Весь план</button><button data-view="top">Сверху</button>
+        <button data-view="tilt">Под углом</button>
+        <button data-view="left" aria-label="Повернуть влево">↶</button>
+        <button data-view="right" aria-label="Повернуть вправо">↷</button>
+      </div>
+      <div class="sv-zooms"><button data-view="in" aria-label="Приблизить">+</button><button data-view="out" aria-label="Отдалить">−</button></div>
+      <div class="sv-compass" title="Ось Y проекта">Y ↑</div>
+      <div class="sv-scale"></div><div class="sv-info" role="status">Открываем чертёж…</div>
+    </div>
+    <aside class="sv-panel">
+      <header><h2>Слои</h2><button data-layers>Основные</button><button data-expand>Развернуть</button></header>
+      ${many&&n?'<div class="sv-quick"><button data-only="model">Только объекты</button><button data-only="network">Только сети</button></div>':''}
+      <div class="sv-settings">
+        <label><input type="checkbox" ${many?'':'checked'} data-labels>Подписи моделей</label>
+        <label><input type="checkbox" data-pins>Позиции генплана</label>
+        <label>Чертёж <input type="range" min="0" max="100" value="80" data-alpha></label>
+      </div>
+      ${types.map(([kind,title])=>{
+        const count=layers.filter(l=>l.kind===kind).length;
+        return `<h3>${title} · ${count}${count?`<button data-only="${kind}">Только их</button>`:''}</h3>
+          ${layers.map((l,i)=>l.kind===kind?layerItem(l,i):'').join('')}`;
+      }).join('')}
+      ${!n?'<small>Нет сохранённых сетей с привязкой к листу.</small>':''}
+      ${catalog.status==='rejected'?'<small>Каталог загружен не полностью.</small>':''}
+      ${layers.filter(l=>l.kind==='network'&&l.rule?.object_id).map(l=>
+        `<a href="${href(project,'site-plan',{mode:'models',pick:l.rule.object_id})}">Модели сетей и генплана ↗</a>`).filter((link,i,all)=>all.indexOf(link)===i).join('')}
+      <details class="sv-basis"><summary>Как совмещены модели</summary>
+        <small>${esc(base.basis)}</small>
+        <a href="${cardLink(project,'site-placement','base')}">Привязка и исходные данные</a>
+        ${link(pdf(first),first.sheet)}
+      </details>
+      ${review?`<a href="${href(project,'registers',{register:'site-model-review'})}">Сверка моделей с генпланом ↗</a>`:''}
+      <small>Лист плоский. Геометрия частичная. Для навигации по проекту.</small>
+    </aside>
+    <small class="sv-help">Потяните план для перемещения. Shift и мышь для поворота. Колесо для масштаба.</small>
+    </div>`;
+  const get=sel=>body.querySelector(sel);
+  const root=get('.sv-map'),notice=get('.sv-info'),img=get('.sv-paper img');
+  const panel=get('.sv-layout'),expand=get('[data-expand]');
+  function resize(wide){
+    panel.classList.toggle('sv-wide',wide);
+    expand.textContent=wide?'Свернуть':'Развернуть';
+    expand.setAttribute('aria-pressed',String(wide));
+    if(wide)root.querySelector('canvas').focus({preventScroll:true});
+    else expand.focus({preventScroll:true});
+  }
+  expand.onclick=()=>resize(!panel.classList.contains('sv-wide'));
+  panel.onkeydown=e=>{if(e.key==='Escape')resize(false)};
+  const rows=new Map([...body.querySelectorAll('.sv-layer')].map(r=>[Number(r.querySelector('[data-show]').dataset.show),r]));
+  let sheet='Открываем чертёж…';
+  layers.forEach((l,i)=>{l.marker=get(`.sv-tag[data-focus="${i}"]`)});
+  function update(){
+    const count=layers.filter(l=>l.visible&&l.mesh).length;
+    const pending=layers.filter(l=>l.visible&&!l.mesh&&!l.error).length;
+    notice.textContent=sheet||(saved.status==='rejected'?'Не удалось получить список сцен.':
+      !layers.length?'Нет зарегистрированных сцен.':
+      pending?`На плане · ${count} · Загружаем ${pending}`:`На плане · ${count} из ${layers.length}`);
+    layers.forEach((l,i)=>{
+      const row=rows.get(i);
+      row.querySelector('input').checked=l.visible;
+      row.querySelector('button').disabled=!l.mesh;
+      if(l.earth){
+        const earth=row.querySelector('.sv-earth'),check=earth.querySelector('input');
+        earth.hidden=false;
+        earth.querySelector('span').textContent=`Траншеи и земля · ${l.earth.count}`;
+        check.disabled=!l.visible;check.checked=l.earth.visible;
+        check.onchange=()=>{l.earth.visible=check.checked;map.draw()};
+      }
+      row.querySelector('[data-state]').textContent=l.error||(l.mesh?
+        `Геометрия · ${l.scene.statistics.meshes.toLocaleString('ru')} эл.${l.scene.statistics.geometry_errors?' · ошибок '+l.scene.statistics.geometry_errors:''}`:
+        l.visible?'Чтение геометрии…':'Слой выключен');
+    });
+  }
+  img.onload=()=>{sheet='';update()};
+  img.onerror=()=>{sheet='Не удалось загрузить лист этой редакции.';update()};
+  img.src=pdf(first,true);
+  const ctl=new AbortController();
+  const observer=new MutationObserver(()=>{if(!root.isConnected){ctl.abort();observer.disconnect()}});
+  observer.observe(document.body,{subtree:true,childList:true});
+  let map;
+  try{map=engine.overview(root,frame,project,layers,ctl.signal,update)}
+  catch(e){notice.textContent=e.message;return}
+  if(many)map.labels(false);
+  const actions={reset:map.reset,top:map.top,tilt:map.tilt,left:()=>map.turn(-1),right:()=>map.turn(1),in:()=>map.zoom(1.35),out:()=>map.zoom(.74)};
+  body.onclick=e=>{
+    const btn=e.target.closest('button');
+    if(!btn)return;
+    const {view,focus,only}=btn.dataset;
+    if(view)actions[view]();
+    if(focus!=null)map.focus(layers[focus]);
+    if(only||btn.hasAttribute('data-layers')){
+      for(const l of layers)l.visible=only?l.kind===only:l.kind==='network'||l.kind==='model';
+      update();map.reset();loadVisible();
+      const chosen=layers.filter(l=>l.visible&&l.mesh);
+      if(only&&chosen.length===1)map.focus(chosen[0]);
+    }
+  };
+  for(const input of body.querySelectorAll('[data-show]'))input.onchange=()=>{
+    layers[input.dataset.show].visible=input.checked;update();map.draw();loadVisible();
+  };
+  get('[data-labels]').onchange=e=>map.labels(e.target.checked);
+  get('[data-pins]').onchange=e=>map.pins(e.target.checked);
+  get('[data-alpha]').oninput=e=>get('.sv-paper').style.opacity=e.target.value/100;
+  let inflight=0,loadingPack=Boolean(pack);
+  function loadVisible(){
+    if(ctl.signal.aborted||!root.isConnected||loadingPack)return;
+    const queue=layers.filter(l=>l.visible&&!l.mesh&&!l.error&&!l.loading)
+      .sort((a,b)=>a.scene.statistics.binary_bytes-b.scene.statistics.binary_bytes);
+    for(const layer of queue.slice(0,Math.max(0,2-inflight))){
+      layer.loading=true;inflight++;
+      map.load(layer).catch(e=>{layer.error=e.name==='Error'?e.message:'Не удалось загрузить геометрию.'})
+        .finally(()=>{inflight--;layer.loading=false;if(!ctl.signal.aborted){update();loadVisible()}});
+    }
+  }
+  update();
+  if(loadingPack){
+    try{await map.loadPack(pack)}catch{/* Read the pinned member sources separately. */}
+    loadingPack=false;
+    if(!ctl.signal.aborted)update();
+  }
+  loadVisible();
 }

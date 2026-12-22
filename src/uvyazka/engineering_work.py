@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .core import connection, digest, encode, now
 from .document_tables import bounded, fingerprint, number
-from .engineering_calculations import calculate, REVISION
+from .engineering_calculations import calculate, method_revision
 
 SQL='''
 create table if not exists engineering_records(
@@ -54,7 +54,8 @@ class EngineeringWork:
                 states.extend(self.verify_sources([source]))
             except (ValueError,OSError):
                 states.append({'doc_id':source.get('doc_id'),'current':False,'status':'unavailable_or_changed'})
-        method_current=item['kind']!='calculation' or item['data'].get('method_revision')==REVISION
+        method_current = (item['kind'] != 'calculation' or item['data'].get('method_revision')
+                          == method_revision(item['data'].get('method')))
         result={**item,'source_states':states,'current_sources':all(s['current'] for s in states),
                 'method_current':method_current,'accepted':False}
         if item['kind']=='document':

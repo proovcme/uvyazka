@@ -21,7 +21,7 @@ _READ = {
 }
 _LOGIN = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход в Увязку</title>
-<link rel="stylesheet" href="/project-shell.css"><script type="module" src="/sharing.js"></script>
+<link rel="stylesheet" href="/project-shell.css"><link rel="stylesheet" href="/project-diagrams.css"><script type="module" src="/sharing.js"></script>
 </head><body class="wa-login"><main class="wa" id="team-login"></main></body></html>"""
 
 

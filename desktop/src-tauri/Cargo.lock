@@ -4454,7 +4454,7 @@ dependencies = [
 
 [[package]]
 name = "uvyazka-desktop"
-version = "0.4.0-alpha.6"
+version = "0.4.0-alpha.7"
 dependencies = [
  "serde",
  "serde_json",

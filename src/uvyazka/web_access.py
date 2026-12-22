@@ -1,5 +1,6 @@
 """Per-project invitations and browser sessions. Credentials stay outside project exports."""
 import hashlib
+import json
 import hmac
 import re
 import secrets
@@ -13,6 +14,7 @@ create table if not exists members (
     invite text, until_at integer, salt blob, verifier blob, primary key(project,login));
 create table if not exists sessions (
     token text primary key, project text, login text, expires integer not null, csrf text not null);
+create table if not exists scopes (project text, login text, organization text, section text, primary key(project,login));
 create table if not exists failures (project text, login text, stamp integer);
 create table if not exists endpoints (project text primary key, origin text);
 create table if not exists access_events (project text, stamp integer, actor text, action text);
@@ -36,6 +38,7 @@ def _password(password, salt):
 class Access:
     def __init__(self, workspace, project):
         workspace.project(project)
+        self.workspace = workspace
         self.key = project
         self.db = workspace.home / "web-access.sqlite3"
         with connection(self.db) as db:
@@ -54,15 +57,60 @@ class Access:
                     from members where project=? order by name""", (time.time(), self.key))
             events = db.execute("""select stamp,actor,action from access_events
                   where project=? order by rowid desc limit 40""", (self.key,))
-            return dict(members=[dict(r) for r in rows], events=[dict(r) for r in events],
+            scopes = {r["login"]: dict(r) for r in db.execute(
+                "select login,organization,section from scopes where project=?", (self.key,))}
+            return dict(members=[dict(r) | scopes.get(r["login"], {}) for r in rows],
+                        organizations=self.organizations(), events=[dict(r) for r in events],
                         origin=origin[0] if origin else "")
 
-    def manage(self, action, login, name="", role="reader", revision=None):
+    def organizations(self):
+        with connection(self.workspace.db_path(self.key), readonly=True) as db:
+            if not db.execute("select 1 from sqlite_master where type='table' and name='project_registers'").fetchone():
+                return {}
+            meta = db.execute("select fields from project_registers where id='organizations'").fetchone()
+            if not meta:
+                return {}
+            fields = [f["id"] for f in json.loads(meta[0])]
+            if "name" not in fields:
+                return {}
+            index = fields.index("name")
+            return {r[0]: json.loads(r[1])[index] for r in db.execute(
+                "select row_id,cells from project_register_rows where register_id='organizations' order by position")}
+
+    def scoped_rows(self, user):
+        # The session determines the organization and section. No path, mail or note fields leave the server.
+        columns = {"objects": ("object", "position", "stage"),
+                   "meeting-actions": ("name", "due", "status")}
+        section, org = user["section"], user["organization"]
+        name = self.organizations().get(org)
+        if not name or section not in columns:
+            raise ValueError("Раздел недоступен.")
+        result = dict(organization=name, section=section, rows=[])
+        with connection(self.workspace.db_path(self.key), readonly=True) as db:
+            db.execute("begin")
+            meta = db.execute("select fields from project_registers where id=?", (section,)).fetchone()
+            if not meta or not db.execute("select 1 from sqlite_master where type='table' and name='project_register_links'").fetchone():
+                return result
+            fields = [field["id"] for field in json.loads(meta[0])]
+            for row in db.execute("""select cells from project_register_rows r where register_id=?
+                    and row_id in (select left_row from project_register_links where left_register=?
+                        and right_register='organizations' and right_row=?
+                      union select right_row from project_register_links where right_register=?
+                        and left_register='organizations' and left_row=?) order by r.position""",
+                    (section,section,org,section,org)):
+                values = dict(zip(fields, json.loads(row[0])))
+                result["rows"].append({k:values.get(k) for k in columns[section]})
+        return result
+
+    def manage(self, action, login, name="", role="reader", revision=None, organization="", section=""):
         login = login.strip().casefold()
         name = name.strip()
         if (not re.fullmatch(r'[\w.@+-]{2,100}', login) or len(name)>100
-                or role not in ('reader','editor') or action not in ('invite','block','role','reset')):
+                or role not in ('reader','editor','scoped') or action not in ('invite','block','role','reset')):
             raise ValueError("Укажите логин и права участника.")
+        if role=='scoped' and action!='block':
+            if section not in ('objects','meeting-actions') or not self.organizations().get(organization):
+                raise ValueError("Выберите организацию и раздел для чтения.")
         stamp = int(time.time())
         token = secrets.token_urlsafe(24) if action in ('invite','reset') else ''
         with connection(self.db) as db:
@@ -87,8 +135,13 @@ class Access:
                                   where project=? and login=?""",
                                (_digest(token) if token else None, stamp+86400 if token else 0,self.key,login))
                 db.execute("delete from sessions where project=? and login=?", (self.key,login))
+            if action != 'block':
+                db.execute("delete from scopes where project=? and login=?", (self.key,login))
+                if role=='scoped':
+                    db.execute("insert into scopes values(?,?,?,?)", (self.key,login,organization,section))
             event = {'invite':'Приглашение','reset':'Новый код','block':'Доступ закрыт','role':'Изменение прав'}[action]
-            label = {'editor':'редактор','reader':'чтение','disabled':'закрыт'}[role]
+            label = {'editor':'редактор','reader':'чтение','disabled':'закрыт',
+                     'scoped': f'ограниченное чтение · {organization} · {section}'}[role]
             db.execute("insert into access_events values(?,?,?,?)",
                        (self.key, stamp, 'Администратор', f'{event} · {login} · {label}'))
         return dict(login=login, code=token)
@@ -140,10 +193,14 @@ class Access:
         if not token:
             return None
         with connection(self.db,readonly=True) as db:
-            row=db.execute("""select name,login,role,csrf from members join sessions using(project,login)
-                       where project=? and token=? and expires>? and role in ('editor','reader')""",
+            row=db.execute("""select name,login,role,csrf,organization,section from members join sessions using(project,login)
+                       left join scopes using(project,login)
+                       where project=? and token=? and expires>? and (role in ('editor','reader') or
+                          (role='scoped' and organization is not null and section in ('objects','meeting-actions')))""",
                        (self.key,_digest(token),int(time.time()))).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            return dict(row) if row['role']=='scoped' else {k:row[k] for k in ('name','login','role','csrf')}
 
     def signout(self, token):
         with connection(self.db) as db:

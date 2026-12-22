@@ -23,14 +23,43 @@ if(login){
   };
 }
 
-const roleName={reader:'Чтение',editor:'Редактор',disabled:'Отключён'};
+
+const scoped=document.querySelector('#team-scope');
+if(scoped){
+  let fingerprint,token;
+  async function update(){
+    try{
+      const data=await request('/api/scope');
+      if(!data)return;
+      token=data.write_token;
+      const key=JSON.stringify(data.rows);
+      const changed=fingerprint!==undefined&&key!==fingerprint;
+      if(fingerprint===key)return;
+      fingerprint=key;
+      const tasks=data.section==='meeting-actions';
+      scoped.innerHTML=`<div class="wa-line"><strong>${esc(data.name)}</strong><button data-logout>Выйти</button></div>
+        <p>${esc(data.organization)}</p><h2>${tasks?'Поручения':'Объекты'} · ${data.rows.length}</h2>
+        <p role="status">${changed?'Данные обновились. ':''}Только чтение</p>
+        ${data.rows.map(r=>`<article class="pc-entry"><div><strong>${esc(tasks?r.name:r.object)}</strong>
+          <small>${esc(tasks?[r.status,r.due||'Без срока'].join(' · '):[r.position,r.stage].filter(Boolean).join(' · '))}</small></div></article>`).join('')||'<p>Связанных записей пока нет.</p>'}`;
+      scoped.querySelector('button').onclick=async()=>{await request('/api/signout',{},token);location.assign('/')};
+    }catch{fingerprint=undefined;scoped.textContent='Не удалось обновить список. Повторяем подключение…'}
+    finally{setTimeout(update,30000)}
+  }
+  scoped.classList.add('pc');
+  update();
+}
+
+const roleName={scoped:'По организации',reader:'Чтение',editor:'Редактор',disabled:'Отключён'};
 const stamp=n=>new Date(1000*n).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
-const noteList=notes=>notes.map(n=>`<article><strong>${esc(n.actor)}</strong> <small>${stamp(n.stamp)}</small><p>${esc(n.body)}</p></article>`).join('')||'<p>Сообщений пока нет.</p>';
+const noteList=notes=>notes.map(n=>`<article data-note-id="${esc(n.id)}"><strong>${esc(n.actor)}</strong> <small>${stamp(n.stamp)}</small><p>${esc(n.body)}</p></article>`).join('')||'<p>Сообщений пока нет.</p>';
 
 export async function mount(host,project){
   const path='/api/sharing?'+new URLSearchParams({project_id:project});
   const data=await request(path);if(!data||!host.isConnected)return;
   const team=data.team,write=body=>request(path,body,data.write_token);
+  const organizations=Object.entries(data.organizations||{});
+  const sectionName={'meeting-actions':'Поручения',objects:'Объекты'};
   const admin=team?'':`<section class="wa-card"><h2>Доступ к проекту</h2>
     ${data.origin?`<a href="${esc(data.origin)}" target="_blank" rel="noopener noreferrer">${esc(data.origin)} ↗</a>
       ${data.origin.startsWith('http:')?'<p>Адрес работает на этом компьютере. Для других устройств нужен отдельный HTTPS-адрес.</p>':''}`:
@@ -38,14 +67,18 @@ export async function mount(host,project){
     <h3>Пригласить участника</h3><form class="wa-line" data-invite>
       <label>Имя<input name="name" required maxlength="100" placeholder="Имя и фамилия"></label>
       <label>Логин<input required name="login" minlength="2" maxlength="100" placeholder="Почта или логин" autocapitalize="off"></label>
-      <label>Права<select name="role"><option value="reader">Чтение</option><option value="editor">Редактор</option></select></label>
+      <label>Права<select name="role"><option value="reader">Чтение</option><option value="editor">Редактор</option>${organizations.length?'<option value="scoped">По организации</option>':''}</select></label>
+      <label data-limit hidden>Организация<select name="organization" disabled required><option value="">Выберите организацию</option>
+      ${organizations.map(([id,n])=>`<option value="${esc(id)}">${esc(n)}</option>`).join('')}</select></label>
+      <label data-limit hidden>Раздел<select name="section" disabled><option value="meeting-actions">Поручения</option><option value="objects">Объекты</option></select></label>
+      <small data-limit hidden>Откроются все текущие и будущие записи раздела с прямой связью с этой организацией. Для поручений видны название, срок и статус. Для объектов видны наименование, позиция и этап.</small>
       <button class="wa-main">Создать код</button></form>
     <small>Чтение открывает все реестры проекта, контакты, схемы, материалы и поручения. Редактор также изменяет поручения и пишет в обсуждение.</small>
     <div data-code></div>
     <h3>Пользователи · ${data.members?.length}</h3>
     ${data.members?.map((m,i)=>`<article class="wa-line" data-user="${i}"><div><strong>${esc(m.name)}</strong>
-      <small>${esc(m.login)} · ${roleName[m.role]} · ${esc(m.state)}</small></div>
-      ${m.role!=='disabled'?`<button data-grant="role">${m.role==='reader'?'Дать редактирование':'Только чтение'}</button>`:''}
+      <small>${esc(m.login)} · ${roleName[m.role]}${m.organization?' · '+esc(data.organizations?.[m.organization]||'Организация удалена')+' · '+esc(sectionName[m.section]):''} · ${esc(m.state)}</small></div>
+      ${!m.organization&&m.role!=='disabled'?`<button data-grant="role">${m.role==='reader'?'Дать редактирование':'Только чтение'}</button>`:''}
       <button data-grant="reset">Новый код</button>${m.role!=='disabled'?'<button data-grant="block">Закрыть доступ</button>':''}</article>`).join('')||'<p>Приглашений пока нет.</p>'}
     <details><summary>История доступа</summary>${data.events?.map(e=>`<p>${stamp(e.stamp)} · ${esc(e.actor)} · ${esc(e.action)}</p>`).join('')||'<p>Событий пока нет.</p>'}</details></section>`;
   host.innerHTML=`<div class="wa"><p role="alert"></p>${admin}
@@ -55,6 +88,14 @@ export async function mount(host,project){
     '<form class="wa-line" data-note><label>Сообщение для команды<textarea name="text" maxlength="2000" rows="2" required></textarea></label><button class="wa-main">Отправить</button></form>'}
     <div data-feed>${noteList(data.notes)}</div></section></div>`;
   const get=sel=>host.querySelector(sel);
+  const note=new URL(location.href).searchParams.get('note');
+  if(note&&/^\d+$/.test(note)){
+    const item=get(`[data-note-id="${note}"]`);
+    if(item){
+      item.style.background='var(--uvyazka-accent-wash)';
+      item.scrollIntoView({block:'center'});
+    }
+  }
   function warn(e){get('[role=alert]').textContent=e.message}
   async function change(body){
     const res=await write(body);
@@ -65,6 +106,14 @@ export async function mount(host,project){
       get('[data-code]').scrollIntoView({block:'nearest'});
     }
   }
+  const permissions=get('[name=role]');
+  if(permissions)permissions.onchange=()=>{
+    for(const node of host.querySelectorAll('[data-limit]')){
+      node.hidden=permissions.value!=='scoped';
+      const selector=node.querySelector('select');
+      if(selector)selector.disabled=node.hidden;
+    }
+  };
   host.onsubmit=async e=>{
     e.preventDefault();const form=e.target,b=form.querySelector('button');b.disabled=true;
     try{
@@ -81,8 +130,8 @@ export async function mount(host,project){
       const action=b.dataset.grant;if(!action)return;
       const m=data.members[Number(b.closest('[data-user]').dataset.user)];
       if(!confirm(`${b.textContent} · ${m.name}? Текущие сеансы завершатся.${action==='reset'?' Прежний пароль перестанет действовать.':''}`))return;
-      const role=action==='role'?(m.role==='reader'?'editor':'reader'):m.role==='disabled'?'reader':m.role;
-      await change({action,role,revision:m.revision,login:m.login});
+      const role=m.organization?'scoped':action==='role'?(m.role==='reader'?'editor':'reader'):m.role==='disabled'?'reader':m.role;
+      await change({action,role,revision:m.revision,login:m.login,organization:m.organization,section:m.section});
     }catch(error){warn(error)}
   };
   const feed=get('[data-feed]');

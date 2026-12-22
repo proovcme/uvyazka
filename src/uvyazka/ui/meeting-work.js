@@ -1,6 +1,6 @@
 (() => {
   const statuses = {open:'В работе', waiting:'Ждём ответ', review:'На проверке', paused:'На паузе', agreed:'Согласовано', done:'Выполнено'};
-  const groups = {open:'Открытые', overdue:'Просрочено', agenda:'К совещанию', proposals:'На подтверждение', closed:'Закрытые'};
+  const groups = {open:'Открытые', overdue:'Просрочено', undated:'Без срока', unowned:'Без ответственного', agenda:'К совещанию', proposals:'На подтверждение', closed:'Закрытые'};
   const fields = {name:'Поручение', topic:'Тема', owner:'Ответственный', due:'Срок', status:'Статус', next_action:'Следующее действие', agenda:'К совещанию'};
   const closed = task => ['agreed', 'done'].includes(task.status);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -53,6 +53,8 @@
     function matchingTasks(tasks, selection) {
       if (selection === 'closed') return tasks.filter(closed);
       const open = tasks.filter(task => !closed(task));
+      if (selection === 'undated') return open.filter(task => !task.due);
+      if (selection === 'unowned') return open.filter(task => !task.owner?.trim());
       if (selection === 'overdue') return open.filter(task => task.status !== 'paused' && task.due && task.due < today);
       if (selection === 'agenda') return open.filter(task => task.agenda || task.status === 'waiting' ||
         (task.status !== 'paused' && task.due && task.due <= agendaLimit));
@@ -67,7 +69,8 @@
         <div class="meeting-owner">${escape(task.owner || 'Без ответственного')}</div>
         <div class="meeting-due ${overdue ? 'meeting-late' : ''}">${escape(task.due || 'Без срока')}${overdue ? '<small>Просрочено</small>' : ''}</div>
         <div class="meeting-state"><span>${escape(statuses[task.status])}</span>
-        <button type="button" class="meeting-link" data-history="${escape(task.id)}">История</button></div></article>`;
+        <button type="button" class="meeting-link" data-history="${escape(task.id)}">История</button>
+        <a class="meeting-link" href="/?${escape(new URLSearchParams({project,register:'meeting-actions',record:task.id}))}#registers">Связи</a></div></article>`;
     }
     function proposedRow(proposal) {
       const {after, before, source, id} = proposal;
@@ -283,6 +286,13 @@
     owner.addEventListener('change',paint);
     try { [runtime] = await Promise.all([request(path('/api/meetings/runtime')), refresh()]); }
     catch (error) { feedback(error.message,true); find('.meeting-rows').textContent = ''; }
+    const requested=new URL(location.href).searchParams.get('task');
+    const chosen=requested&&snapshot?.tasks?.find(item=>item.id===requested);
+    if(chosen){
+      active=closed(chosen)?'closed':'open';
+      search.value=chosen.name;
+      paint();
+    }else if(requested)feedback('Поручение не найдено в этом проекте.',true);
     if(window.uvTeam){
       const update=async()=>{
         if(!root.isConnected)return;

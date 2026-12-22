@@ -54,16 +54,17 @@
     const root = document.createElement('div');
     root.className = 'project-home';
     if(window.uvTeam){
-      root.innerHTML=`<div class="project-home-grid">${[['site-plan','Генплан'],['participants','Участники'],['work','Дела и совещания'],['registers','Реестры'],['sharing','Обсуждение и профиль']].map(([key,title])=>
+      root.innerHTML=`<div class="project-home-grid">${[['events','Лента событий'],['site-plan','Генплан'],['participants','Участники'],['work','Дела и совещания'],['registers','Реестры'],['sharing','Обсуждение и профиль']].map(([key,title])=>
         `<section class="project-home-card"><h2><a href="#${key}">${title} ↗</a></h2></section>`).join('')}</div>`;
       host.replaceChildren(root);return;
     }
     root.innerHTML = `
-      ${registers.has('site-plan')||registers.has('organizations')?`<nav class="diagram-shortcuts" aria-label="Схемы проекта">
+      <nav class="diagram-shortcuts" aria-label="Разделы проекта">
+        <a href="#events">Лента событий ↗</a>
         ${registers.has('site-plan')?'<a href="#site-plan">Генплан ↗</a>':''}
         ${registers.has('organizations')?'<a href="#participants">Участники ↗</a>':''}
         ${registers.has('design-responsibilities')?`<a href="${escape(registerLink(project,'design-responsibilities'))}">Дизайн</a>`:''}
-        <a href="#sharing">Совместная работа</a></nav>`:''}
+        <a href="#sharing">Совместная работа</a></nav>
       ${primary.length?`<div class="project-home-grid">${primary.map(section=>`
         <section class="project-home-card">
           <h2><a href="${escape(registerLink(project,section.id))}"><span>${section.name}</span>

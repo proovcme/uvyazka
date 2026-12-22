@@ -28,10 +28,11 @@ function locatorName(l) {
 }
 let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'home', offset = 0, timer;
 let analyticsProject='';
-const teamScreens = new Set(['home','site-plan','participants','work','registers','sharing']);
+const teamScreens = new Set(['home','events','site-plan','participants','work','registers','sharing']);
 const screenGroups = [
   ['Проект', [
     ['home','Главная','Объекты, этапы, ПД, модели, команда и переписка.'],
+    ['events','Лента событий','История поручений, переписка, документы, замечания и обсуждение проекта.'],
     ['site-plan','Генплан','Выберите позицию на чертеже, чтобы открыть документацию и посмотреть участников работ.'],
     ['participants','Участники','Организации и специалисты по направлениям работ.'],
     ['sharing','Совместная работа','Доступ к проекту, участники и история действий.'],
@@ -75,7 +76,7 @@ const screenGroups = [
 const screens = new Map(screenGroups.flatMap(([,items])=>items).map(([id,title,description])=>[id,{title,description}]));
 screens.set('map',{title:'Карта экранов',description:'Рабочие разделы и инструменты Увязки.'});
 const globalScreens = new Set(['map','norms','equipment','intake','portfolio']);
-const primaryRoutes = ['home','site-plan','participants','work','finance','search','sharing','portfolio','map'];
+const primaryRoutes = ['home','events','site-plan','participants','work','finance','search','sharing','portfolio','map'];
 const headerRoutes = ['documents','registers','viewer','schedule'];
 const analyticsRoutes = new Set(['overview','tep','facts','summary','rooms','capacity','quantities','checks']);
 const financeRegisters = ['contract-totals','budget','budget-execution'];
@@ -220,7 +221,7 @@ async function route() {
   catch(error) { if(host.isConnected)showError(error); }
 }
 async function renderScreen(host, revision) {
-  if(['site-plan','participants','sharing'].includes(view)){
+  if(['events','site-plan','participants','sharing'].includes(view)){
     const module = await import(view==='sharing'?'/sharing.js':'/project-diagrams.js');
     if(host.isConnected)await module.mount(host,current,view);
     return;

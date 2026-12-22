@@ -32,6 +32,9 @@ def _source(row, fields):
                 index_status=status, doc_id=None if changed else doc_id, sha256=None if changed else row['sha256'],
                 extension=row['extension'], page_count=row['page_count'],
                 scope_status=cells.get('scope_status'),
+                parties={k: cells[k] for role in ('issuer', 'general_designer', 'sent_by',
+                                                   'addressed_to', 'work_release')
+                         for k in (role, role + '_id') if cells.get(k)},
                 pinned_sha256=None if changed else pinned_hash,
                 source_page=next((s['page'] for s in sources if type(s.get('page')) is int and s['page']>0), None))
 

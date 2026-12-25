@@ -159,6 +159,8 @@ def make_handler(workspace: Workspace):
                     if request.path == "/api/project-registers/file-classification":
                         from .file_classification import FileClassification
                         return self.send(FileClassification(workspace, project_id).read(q["register_id"], q["row_id"]))
+                    if request.path == "/api/project-registers/search":
+                        return self.send(registers.search(q.get("q",""), int(q.get("offset",0))))
                     if request.path.endswith("/list"):
                         return self.send(registers.list())
                     if request.path.endswith("/record"):

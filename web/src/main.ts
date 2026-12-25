@@ -1,3 +1,4 @@
+import {pickModels} from './registry-picker';
 import {sameReadSource,rvtMode} from './browser-rvt-direct';
 import '../../src/uvyazka/ui/project-history.js';
 import '../../src/uvyazka/ui/table-controls.js';
@@ -407,6 +408,7 @@ async function presentMembers(members:SceneMember[],commitContext?:()=>void,expe
 function renderMembers(){
   const host=el('scene-members');host.replaceChildren();
   const add=document.createElement('button');add.textContent='+ Добавить модель';add.className='add-scene-model';add.onclick=()=>{el<HTMLInputElement>('browser-append').checked=true;el<HTMLInputElement>('browser-file').click();};host.append(add);
+  if(!DEMO&&project!=='browser-local')host.append(registryButton());
   const direct=document.createElement('button');direct.textContent='RVT напрямую · эксперимент';direct.className='add-scene-folder';direct.onclick=()=>{el<HTMLInputElement>('browser-append').checked=false;el<HTMLInputElement>('browser-rvt-file').click();};host.append(direct);
   const folder=document.createElement('button');folder.textContent='Папка моделей';folder.className='add-scene-folder';folder.onclick=()=>{el<HTMLInputElement>('browser-append').checked=true;el<HTMLInputElement>('browser-folder').click();};host.append(folder);
   if(!sceneMembers.length)return;
@@ -584,27 +586,46 @@ const browser=browserPanel({publicDemo:DEMO,
   },
   run:async(data)=>{setMode('simulate');browserRun=data;for(const url of browserUrls)URL.revokeObjectURL(url);browserUrls.length=0;el<HTMLSelectElement>('runs').innerHTML=`<option value="${esc(data.run_id)}">${esc(data.scenario.name||'Браузерный расчёт')}</option>`;await loadRun(data.run_id);el<HTMLDialogElement>('file-dialog').close();}
 });
+function registryButton(){
+  const button=document.createElement('button');
+  button.textContent='Из реестра';
+  button.className='add-scene-model';
+  button.onclick=showRegistry;
+  return button;
+}
+function showRegistry(){
+  const target=project;
+  void pickModels(target,new Set(sceneMembers.map(m=>m.model.source.sha256)),async(row,signal)=>{
+    if(project!==target)throw Error('Проект изменился.');
+    return readRegistered(row.doc_id,row.sha256,true,signal);
+  },()=>browser.stop('Загрузка из реестра остановлена.'));
+}
+async function readRegistered(docId:string,pinned:string|undefined,append:boolean,signal:AbortSignal){
+  const target=project;
+  const query=new URLSearchParams({project_id:target,doc_id:docId});
+
+  if(pinned)query.set('sha256',pinned);
+  if(!append)el('file-title').textContent='Читаем модель из реестра…';
+
+  const response=await fetch('/api/models/registered-original?'+query,{signal});
+  if(!response.ok){
+    const {error:message}=await response.json();
+    throw Error(message||'Не удалось открыть оригинал модели.');
+  }
+  const name=decodeURIComponent(response.headers.get('X-Uvyazka-Source-Name')||'');
+  if(!/\.(rvt|ifc|nwd|nwc)$/i.test(name))throw Error('Источник модели вернул неподдерживаемый формат.');
+  if(!append)el('file-title').textContent=name;
+  const source=await response.blob();
+  if(target!==project||signal.aborted)throw Error('Открытие отменено.');
+  if(!source.size||source.size!==Number(response.headers.get('Content-Length')))throw Error('Модель прочитана не полностью.');
+  return browser.openFile(new File([source],name,{type:'application/octet-stream'}),append);
+}
 async function openRegisteredModel(docId:string) {
   const target=project;
   const controller=new AbortController();
   addEventListener('pagehide',()=>controller.abort(),{once:true});
-  const query=new URLSearchParams({project_id:target,doc_id:docId});
-  const pinned=entryParams.get('source_sha256');
-  if(pinned)query.set('sha256',pinned);
-  el('file-title').textContent='Читаем модель из реестра…';
   try{
-    const response=await fetch('/api/models/registered-original?'+query,{signal:controller.signal});
-    if(!response.ok){
-      const {error:message}=await response.json();
-      throw Error(message||'Не удалось открыть оригинал модели.');
-    }
-    const name=decodeURIComponent(response.headers.get('X-Uvyazka-Source-Name')||'');
-    if(!/\.(rvt|ifc|nwd|nwc)$/i.test(name))throw Error('Источник модели вернул неподдерживаемый формат.');
-    el('file-title').textContent=name;
-    const source=await response.blob();
-    if(target!==project||controller.signal.aborted)return;
-    if(!source.size||source.size!==Number(response.headers.get('Content-Length')))throw Error('Модель прочитана не полностью.');
-    await browser.openFile(new File([source],name,{type:'application/octet-stream'}),false);
+    await readRegistered(docId,entryParams.get('source_sha256')||undefined,false,controller.signal);
   }catch(e){
     if(target===project&&!controller.signal.aborted){
       el('file-title').textContent='Модель не открылась';
@@ -646,7 +667,7 @@ async function demoExamples(){
   if(initialExample&&examples.some(e=>e.id===initialExample))await openExample(initialExample);
   else {if(!model&&examples[0]?.kind==='model')await loadModel(examples[0].id);picker.value=model?.model_id||examples[0]?.id||'';document.dispatchEvent(new CustomEvent('scene-model-changed',{detail:model}));}
 }
-initialLoad=(async()=>{try{const r=await fetch(DEMO?'./demo/projects.json':'/api/projects?light=1');const d=await r.json();if(project==='browser-local')return;el<HTMLSelectElement>('projects').innerHTML=d.projects.map((p:{id:string;name:string})=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');project=project||d.default_project;if(project){el<HTMLSelectElement>('projects').value=project;await loadProject(project,!!registeredModel||DEMO&&!!initialExample);if(registeredModel)await openRegisteredModel(registeredModel);await demoExamples();}else error('Сначала зарегистрируйте проект или запустите uvyazka demo.');}catch(e){error(e);}})();
+initialLoad=(async()=>{try{const r=await fetch(DEMO?'./demo/projects.json':'/api/projects?light=1');const d=await r.json();if(project==='browser-local')return;el<HTMLSelectElement>('projects').innerHTML=d.projects.map((p:{id:string;name:string})=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');project=project||d.default_project;if(project){el<HTMLSelectElement>('projects').value=project;const pick=!DEMO&&entryParams.get('pick_models')==='1';await loadProject(project,pick||!!registeredModel||DEMO&&!!initialExample);if(registeredModel)await openRegisteredModel(registeredModel);if(pick)showRegistry();await demoExamples();}else error('Сначала зарегистрируйте проект или запустите uvyazka demo.');}catch(e){error(e);}})();
 
 if(lesSourceTarget&&!DEMO)void initialLoad.then(()=>showLesSource(lesSourceTarget,()=>model,id=>{setMode('view');setElementVisibility([id],true);selectElement(id);viewer?.focusTargets([id]);},{
   prepareModel:async(target,signal)=>{if(project!==target.project)throw Error('Проект изменился.');const id=await sceneForSource(target,signal);if(!id)throw Error('Однозначная сохранённая сцена этой редакции не найдена.');if(signal.aborted||project!==target.project)throw Error('Открытие отменено.');await loadModel(id,()=>!signal.aborted&&project===target.project);if(signal.aborted||project!==target.project)throw Error('Открытие отменено.');el<HTMLSelectElement>('models').value=id;},
@@ -671,6 +692,10 @@ el('file-settings').onclick=()=>el<HTMLDialogElement>('file-dialog').showModal()
 el('close-file').onclick=()=>el<HTMLDialogElement>('file-dialog').close();
 function chooseModel(append:boolean){el<HTMLInputElement>('browser-append').checked=append;el<HTMLInputElement>('browser-file').click();}
 el('open-file').onclick=()=>chooseModel(true);
+if(!DEMO&&project!=='browser-local'){
+  const button=registryButton();button.className='add-model-primary';button.textContent='Выбрать из реестра';
+  el('empty-add-model').after(button);
+}
 el('empty-add-model').onclick=()=>chooseModel(true);
 el('replace-model').onclick=()=>chooseModel(false);
 el('help').onclick=()=>el<HTMLDialogElement>('help-dialog').showModal();

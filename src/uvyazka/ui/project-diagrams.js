@@ -168,13 +168,14 @@ const icons={
 };
 const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
 const family=r=>r.schedule?'schedule':({
+  'meeting-log':'meetings',protocols:'minutes','minutes-items':'points','cor-meeting-actions-pilot':'points',
   'project-comments':'comments','issue-history':'issues','object-origins':'origins',team:'people',contacts:'people','meeting-actions':'tasks',correspondence:'mail',objects:'sites',
   documents:'files',organizations:'firms','design-responsibilities':'design','design-materials':'design','sharepoint-sources':'sharepoint',
   'budget-execution':'money',budget:'money','bim-models':'models','coordination-review':'review',
   'documentation-coordination':'review','rd-cim-approval':'review','sarex-scope-review':'review',
   'project-roles':'skip','site-plan':'skip','document-copies':'skip'
 })[r.register_id]||'other';
-const sectionNames={people:'Люди',files:'Документы',mail:'Переписка',tasks:'Поручения',comments:'Замечания',issues:'Выдача и проверка',sites:'Объекты',firms:'Организации',
+const sectionNames={people:'Люди',meetings:'Совещания',minutes:'Протоколы',points:'Пункты протоколов',files:'Документы',mail:'Переписка',tasks:'Поручения',comments:'Замечания',issues:'Выдача и проверка',sites:'Объекты',firms:'Организации',
   design:'Дизайн',models:'Модели',review:'Сверка',schedule:'Сроки',money:'Договоры и бюджет',origins:'Основания',sharepoint:'SharePoint',other:'Прочее'};
 function regroup(rows){
   const sections=group(rows,family);
@@ -366,7 +367,8 @@ function mountDirectory(host,project,d,firms){
     const overview=more=>`${error?'<p role="alert">Часть связей не загрузилась. Откройте карточку повторно.</p>':''}
       ${p?'':diagram()}<div class="pc-pair"><div>
       ${p?preview('tasks',4,more)||preview('firms',3,more):preview('people',4,more)||'<p class="pc-empty">Нет подтверждённых контактов.</p>'}
-      ${preview('sites',3,more)}${preview('design',2,more)}</div><div>
+      ${preview('meetings',3,more)}${preview('sites',3,more)}${preview('design',2,more)}</div><div>
+      ${preview('minutes',3,more)}${preview('points',2,more)}
       ${preview('files',3,more)||'<p class="pc-empty">Нет прямой связи с документами.</p>'}
       ${preview('sharepoint',3,more)}${preview('mail',3,more)}${p?'':preview('tasks',2,more)}${preview('comments',2,more)}${preview('money',2,more)}</div></div>`;
     linkedTabs(main.querySelector('.pc-body'),sections,render,overview,sections.get(first)?.length?first:'summary');

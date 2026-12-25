@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import PurePosixPath
 
+from .lookup import Lookup
 from .core import connection
 from .document_tables import number
 from .project_registers import _field_keys
@@ -48,6 +49,7 @@ def search_archive(workspace, project_id, query, offset=0, limit=20):
     number(offset, 'offset'); number(limit, 'limit', 1, 50)
     query = query.strip().casefold()
     terms = query.split()
+    lookup = Lookup(query)
     with connection(workspace.db_path(project_id), readonly=True) as db:
         db.execute('begin')
         fields = _register_fields(db, 'documents')
@@ -67,7 +69,8 @@ def search_archive(workspace, project_id, query, offset=0, limit=20):
                 name = item['name'].casefold()
                 designation = str(item['designation'] or '').casefold()
                 path = (item['relative_path'] or '').casefold()
-                if not all(term in f'{name} {designation} {path}' for term in terms):
+                quality = lookup.rank(f'{name} {designation} {path}')
+                if quality is None:
                     continue
                 if query in {designation, name, PurePosixPath(name).stem}:
                     rank = 0
@@ -75,7 +78,7 @@ def search_archive(workspace, project_id, query, offset=0, limit=20):
                     rank = 1
                 else:
                     rank = 2
-                matches.append((rank, path, item))
+                matches.append((rank + 3 * max(0, quality-1), path, item))
     matches.sort(key=lambda result: result[:2])
     items = [item for _, _, item in matches[offset:offset+limit]]
     return dict(items=items, total=len(matches), next_offset=offset+limit if offset+limit<len(matches) else None)

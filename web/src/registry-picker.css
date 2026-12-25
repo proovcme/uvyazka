@@ -1,0 +1,13 @@
+.registry-picker{width:min(720px,92vw);padding:20px;border:1px solid #879ba8;border-radius:12px;color:#183346;background:#fff;font:14px/1.45 system-ui;margin:auto}
+.registry-picker::backdrop{background:#10223080}
+.registry-picker :is(header,footer){display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:none;height:auto;padding:0;color:inherit}
+.registry-picker strong{font-size:18px}
+.registry-picker button{background:#165865;color:white;border:0;padding:8px 14px;border-radius:6px;cursor:pointer;height:auto}
+.registry-picker button:disabled{opacity:.45}
+.registry-picker input[type=search]{width:100%;padding:10px;background:white;color:inherit;border:1px solid #8095a1;height:auto}
+.registry-picker section{overflow:auto;max-height:48vh;margin:12px 0;display:block}
+.registry-picker label:not([hidden]){display:flex;align-items:center;gap:12px;padding:10px;overflow-wrap:anywhere;white-space:normal;border-bottom:1px solid #dde5e9;cursor:pointer;color:inherit}
+.registry-picker label:has(:checked){background:#e2f5f2}
+.registry-picker input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:#166861}
+.registry-picker small{display:block;color:#546774}
+.registry-picker small:last-child{color:#874416}

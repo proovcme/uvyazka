@@ -87,10 +87,20 @@
         <button type="button" data-amend="${id}">Уточнить</button>
         <button type="button" class="meeting-link" data-dismiss="${id}">Отклонить</button></div></article>`;
     }
+    const availableRegisters = new Set();
+    fetch('/api/project-registers/list?' + new URLSearchParams({project_id:project}))
+      .then(r=>r.ok?r.json():null).then(data=>{
+        for(const entry of data?.registers || []) availableRegisters.add(entry.id);
+        if(snapshot && root.isConnected) paint();
+      }).catch(()=>{});
     function paint() {
       if (!snapshot) return;
       const {tasks, proposals, protocol_count:count, imports} = snapshot;
       find('.meeting-links').innerHTML = `<a href="${escape(registerUrl('protocols'))}">Протоколы · ${count}</a>${tasks.length ? ` <a href="${escape(registerUrl('meeting-actions'))}">Реестр дел</a>` : ''}`;
+      if(availableRegisters.has('meeting-log')) find('.meeting-links').insertAdjacentHTML('afterbegin','<a href="#calendar">Календарь</a>');
+      for(const [id,title] of [['vks-materials','Записи ВКС'],['meeting-weekly-schedule','График и ссылки'],['meeting-log','Совещания по датам'],['minutes-items','Пункты протоколов']]){
+        if (availableRegisters.has(id)) find('.meeting-links').insertAdjacentHTML('beforeend', ` <a href="${escape(registerUrl(id))}">${title}</a>`);
+      }
       filters.innerHTML = Object.entries(groups).map(([key,label]) => {
         const total = key === 'proposals' ? proposals.length : matchingTasks(tasks,key).length;
         return `<button type="button" data-filter="${key}" aria-pressed="${active === key}">${label} <span>${total}</span></button>`;
@@ -303,4 +313,153 @@
     }
   }
   window.UvyazkaMeetingWork = {mount};
+})();
+
+// Calendar shares the project registers and access rules with the rest of the dashboard.
+window.UvyazkaCalendar = (() => {
+  const esc = s => String(s??'').replace(/[<>&"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const iso = date => date.toISOString().slice(0,10);
+  const parse = day => new Date(day+'T12:00:00Z');
+  const label = (day,options) => parse(day).toLocaleDateString('ru-RU',{...options,timeZone:'UTC'});
+  const joinURL = /^https:\/\/(?:telemost(?:\.360)?\.yandex\.ru\/j\/\d+|(?:[a-z0-9-]+\.)?zoom\.us\/j\/\d+(?:\?pwd=[\w.-]+)?)$/;
+  const diskURL = /^https:\/\/disk\.(?:360\.)?yandex\.ru\/[di]\//;
+  const external = (url,name) => '<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(name)+' ↗</a>';
+  async function mount(host,project){
+    const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
+    const url=new URL(location.href);
+    const wanted=url.searchParams.get('day');
+    let day=/^\d{4}-\d\d-\d\d$/.test(wanted)&&Number.isFinite(+parse(wanted))?wanted:today;
+    let focus=url.searchParams.get('meeting'), generation=0;
+    const link=(area,params)=>'/?'+new URLSearchParams({project,...params})+'#'+area;
+    const card=(register,record)=>link('registers',{register,...(record?{record}:{})});
+    const anchor=(href,name)=>'<a href="'+esc(href)+'">'+esc(name)+'</a>';
+    async function get(api,params){
+      const res=await fetch('/api/project-registers/'+api+'?'+new URLSearchParams({project_id:project,...params}));
+      if(!res.ok)throw Error('Не удалось прочитать реестр. Обновите календарь.');
+      return res.json();
+    }
+    host.textContent='Загружаем календарь совещаний…';
+    const registry=await get('list',{});
+    const available=new Set(registry.registers.map(r=>r.id));
+    if(!available.has('meeting-log')){
+      host.textContent='В проекте ещё нет реестра совещаний по датам.';return;
+    }
+    async function all(register_id){
+      const data=[];
+      if(!available.has(register_id))return data;
+      let offset=0;
+      do{
+        const page=await get('rows',{register_id,offset,limit:100,group_by:'[]'});
+        for(const row of page.rows)data.push({...Object.fromEntries(page.register.fields.map((f,i)=>[f.id,row.cells[i]])),key:row.id});
+        offset=page.next_offset;
+      }while(offset!=null);
+      return data;
+    }
+    const [events,weekly,media]=await Promise.all(['meeting-log','meeting-weekly-schedule','vks-materials'].map(all));
+    if(!host.isConnected)return;
+    const files=new Map(media.map(m=>[m.key,m])), byDay=new Map();
+    const series=new Map(weekly.map(r=>[r.key,r]));
+    const add=e=>{if(!byDay.has(e.date))byDay.set(e.date,[]);byDay.get(e.date).push(e);};
+    for(const e of events)if(e.date)add(e);
+    const root=document.createElement('section');root.className='mc';
+    root.innerHTML='<div class="mc-top"><div><button data-move="-1" aria-label="Предыдущий месяц">‹</button><h2></h2><button data-move="1" aria-label="Следующий месяц">›</button><button data-today>Сегодня</button><input class="mc-date" type="date" aria-label="Перейти к дате" min="1900-01-01" max="9999-12-31"></div><nav>'+
+      [['meeting-weekly-schedule','График и ссылки'],['meeting-log','Все встречи'],['vks-materials','Записи ВКС']].filter(([r])=>available.has(r)).map(([r,n])=>anchor(card(r),n)).join('')+
+      '</nav></div><div class="mc-main"><div><div class="mc-grid"></div><div class="mc-legend"><span>С протоколом</span><span>Запись или материалы</span><span>По плану</span></div><div class="mc-missing"></div></div><section class="mc-agenda" aria-live="polite"></section></div>';
+    host.replaceChildren(root);
+    const $=s=>root.querySelector(s), grid=$('.mc-grid'),agenda=$('.mc-agenda');
+    const undated=media.filter(m=>!m.date);
+    if(undated.length)$('.mc-missing').innerHTML='<details><summary>ВКС без даты · '+undated.length+'</summary>'+undated.map(m=>'<p>'+anchor(card('vks-materials',m.key),m.name)+'</p>').join('')+'</details>';
+    function on(d){
+      const list=[...(byDay.get(d)||[])];
+      // For months beyond the imported occurrences, show the series as a plan only.
+      for(const s of weekly){
+        if(!s.first_date || d<today || d<s.first_date || parse(d).getUTCDay()!==parse(s.first_date).getUTCDay())continue;
+        if(!list.some(e=>e.series===s.key || (e.time===s.time&&e.name===s.name)))
+          list.push({key:s.key,series:s.key,date:d,name:s.name,time:s.time,end:s.end,status:'Прогноз по серии',plan:true});
+      }
+      return list.sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
+    }
+    function kind(e){return e.count?'minutes':e.material||e.recorded?'record':'plan';}
+    function updateUrl(){
+      const u=new URL(location.href);
+      u.searchParams.set('day',day);
+      if(focus)u.searchParams.set('meeting',focus);else u.searchParams.delete('meeting');
+      history.replaceState(history.state,'',u);
+    }
+    function paint(){
+      $('.mc-date').value=day;
+      const first=day.slice(0,7)+'-01',base=parse(first),m=base.getUTCMonth();
+      $('h2').textContent=label(day,{month:'long',year:'numeric'}).replace(/\s*г\.$/,'');
+      base.setUTCDate(1-(base.getUTCDay()+6)%7);
+      let html=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>'<strong>'+x+'</strong>').join('');
+      for(let n=0;n<42;n++){
+        const d=iso(base), rows=on(d);
+        if(n>=28&&n%7===0&&base.getUTCMonth()!==m)break;
+        const desc=rows.map(e=>(e.time||'')+' '+e.name).join('\n');
+        html+='<button type="button" class="mc-day'+(base.getUTCMonth()!==m?' mc-other':'')+(d===today?' mc-now':'')+'" data-day="'+d+'" aria-pressed="'+(d===day)+'" aria-label="'+esc(d+' · встреч '+rows.length)+'" title="'+esc(desc)+'"><b>'+base.getUTCDate()+'</b>'+
+          (rows.length?'<em>'+rows.length+'</em>':'')+'<span>'+rows.slice(0,6).map(e=>'<i class="'+kind(e)+'"></i>').join('')+'</span></button>';
+        base.setUTCDate(base.getUTCDate()+1);
+      }
+      grid.innerHTML=html;
+      const rows=on(day);
+      if(!rows.some(e=>e.key===focus))focus=rows[0]?.key;
+      agenda.innerHTML='<h3>'+esc(label(day,{weekday:'long',day:'numeric',month:'long'}))+' <small>МСК</small></h3>'+
+        (rows.length?rows.map((e,i)=>'<button data-entry="'+i+'" class="mc-slot '+kind(e)+'" aria-pressed="'+(focus===e.key)+'"><b>'+esc(e.time||'—')+'</b><span>'+esc(e.name)+'</span></button>').join(''):'<p>На эту дату встреч нет.</p>')+
+        '<div class="mc-info"></div>';
+      const token=++generation;
+      const active=rows.find(e=>e.key===focus);
+      if(active)details(active,token).catch(err=>{if(token===generation) $('.mc-info').textContent=err.message;});
+    }
+    async function details(e,token){
+      const s=series.get(e.series),box=$('.mc-info');
+      const info=[e.status,e.end?'до '+e.end:'',e.number?'№ '+e.number:'',e.recorded?'Запись с '+e.recorded:''].filter(Boolean);
+      const addr=e.conference||(day>=today?s?.conference:'');
+      const sessionLink=joinURL.test(addr)?external(addr,addr.includes('zoom.us')?'Zoom':'Телемост'):'';
+      box.innerHTML='<p class="mc-meta">'+esc(info.join(' · '))+'</p>'+
+        (e.basis?'<p class="'+(e.status==='Расхождение дат'?'mc-alert':'')+'">'+esc(e.basis)+'</p>':'')+
+        (e.organizer?'<p>Организатор · '+esc(e.organizer)+'</p>':'')+
+        (s&&day>=today?'<details class="mc-alert"><summary>'+esc(s.status||'Источник ссылки')+'</summary><p>'+esc(s.source)+'</p></details>':'')+
+        '<nav>'+[sessionLink,e.plan?'':anchor(card('meeting-log',e.key),'Карточка встречи'),s?anchor(card('meeting-weekly-schedule',s.key),'Серия'):''].join('')+'</nav><div class="mc-related">Загружаем связи…</div>';
+      const related=box.querySelector('.mc-related');
+      const data=await get('record',{register_id:e.plan?'meeting-weekly-schedule':'meeting-log',row_id:e.key});
+      if(!root.isConnected||token!==generation)return;
+      const groups=new Map();
+      for(const r of data.related){
+        const id=r.register_id;
+        if(id==='meeting-weekly-schedule'||id==='meeting-log')continue;
+        let section=({team:'Участники и контакты',contacts:'Участники и контакты',organizations:'Организации','meeting-actions':'Задачи','minutes-items':'Вопросы и решения','cor-meeting-actions-pilot':'Вопросы COR',documents:'Документы',correspondence:'Письма','vks-materials':'Записи и материалы ВКС'})[id]||r.register_title;
+        if(id==='protocols')section=/Расшифровка|Ключевые моменты|стенограмм/i.test(r.name)?'Расшифровки и разборы':'Протоколы и приложения';
+        if(!groups.has(section))groups.set(section,[]);
+        const href=['team','contacts','organizations'].includes(id)?link('participants',{pick:r.row_id}):card(id,r.row_id);
+        const file=id==='vks-materials'&&files.get(r.row_id);
+        groups.get(section).push('<li>'+anchor(href,r.name)+(file&&diskURL.test(file.url)?' · '+external(file.url,'Открыть'):'')+'<small>'+esc(r.basis)+'</small></li>');
+      }
+      const history=events.filter(x=>x.series&&x.series===e.series&&x.date<day&&(x.count||x.recorded)).sort((a,b)=>b.date.localeCompare(a.date));
+      const prev=history[0];
+      related.innerHTML=(prev?'<p>'+anchor(link('calendar',{day:prev.date,meeting:prev.key}),'Предыдущая встреча с материалами · '+prev.date.split('-').reverse().join('.'))+'</p>':'')+
+        (e.attendees?'<details><summary>Приглашены по Outlook</summary><p>'+esc(e.attendees)+'</p></details>':'')+
+        [...groups].map(([title,items])=>'<details'+(items.length<=2?' open':'')+'><summary>'+esc(title)+' · '+items.length+'</summary><ul>'+items.join('')+'</ul></details>').join('')+
+        (!groups.size&&!e.attendees?'<p>У встречи пока нет связанных материалов.</p>':'');
+    }
+    $('.mc-date').addEventListener('change',event=>{
+      const input=event.target;
+      if(input.value&&input.validity.valid){day=input.value;paint();updateUrl();}
+    });
+    root.addEventListener('click',event=>{
+      const btn=event.target.closest('button');
+      if(!btn)return;
+      const q=btn.dataset;
+      if(q.move){
+        const dt=parse(day.slice(0,7)+'-01');dt.setUTCMonth(dt.getUTCMonth()+Number(q.move));day=iso(dt);
+      }else if(q.today!=null)day=today;
+      else if(q.day)day=q.day;
+      else if(q.entry!=null)focus=on(day)[Number(q.entry)].key;
+      else return;
+      paint();updateUrl();
+      if(q.entry!=null)agenda.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+      if(q.day)grid.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+    });
+    paint();
+  }
+  return {mount};
 })();

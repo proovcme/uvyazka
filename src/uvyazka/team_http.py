@@ -13,7 +13,7 @@ from .meeting_work import MeetingWork, MeetingConflict
 from .web_access import Access
 
 _READ = {
-    '/api/project-diagrams','/api/project-registers/list','/api/project-registers/rows',
+    '/api/project-registers/search','/api/project-diagrams','/api/project-registers/list','/api/project-registers/rows',
     '/api/project-registers/record','/api/project-registers/evidence','/api/project-registers/xlsx',
     '/api/project-registers/object-documents','/api/meetings/work','/api/meetings/history',
     '/api/project-registers/object-library','/api/project-registers/pinned-pdf',

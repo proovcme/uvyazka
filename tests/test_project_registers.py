@@ -29,6 +29,16 @@ class RegisterTests(unittest.TestCase):
         ]
         self.registers.save("catalog", "Реестр", self.fields, self.rows, ["stage"])
 
+    def test_global_lookup(self):
+        from uvyazka.lookup import Lookup
+        for query in ("проткол", "проткоол", "протоколы", "протокол здание"):
+            result = self.registers.search(query)
+            self.assertEqual([x["row_id"] for x in result["items"]], ["B2"])
+        self.assertEqual(Lookup("елки").rank("Ёлки"), 0)
+        self.assertIsNone(Lookup("АБ-153").rank("АБ-135"))
+        self.assertEqual(self.registers.view("catalog", query="проткол")["total"], 1)
+        self.assertEqual(self.registers.search("здание", 3)["items"], [])
+
     def test_group_order_search_and_optimistic_revision(self):
         result = self.registers.view("catalog", ["object", "stage"], offset=1, limit=1)
         self.assertEqual(result["rows"][0]["id"], "B3")

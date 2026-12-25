@@ -42,6 +42,8 @@
     root.innerHTML = `
       <header class="project-register-head">
         <label>Реестр<select data-catalog aria-label="Реестр" disabled></select></label>
+        <a data-calendar hidden href="/?project=${encodeURIComponent(project)}#calendar">Календарь совещаний</a>
+        <a data-federate hidden target="_blank" rel="noopener" href="/simulation/?project=${encodeURIComponent(project)}&amp;pick_models=1">Собрать сводную модель</a>
         <button data-export type="button" disabled>Выгрузить Excel</button>
       </header>
       <form class="project-register-query" data-query-form role="search">
@@ -209,6 +211,10 @@
           const value = active==='contract-totals'&&fields[column].id==='amount'&&typeof row.cells[column]==='number'
             ? new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(row.cells[column]) : asText(row.cells[column]);
           const content = active==='documents'&&partyKeys.includes(fields[column].id)&&value?party(row,fields[column].id):value === '' ? '—' : esc(value);
+          if (['url','vks'].includes(fields[column].id) && /^https:\/\/disk\.(?:360\.)?yandex\.ru\/[di]\//.test(value))
+            return `<td><a href="${esc(value)}" target="_blank" rel="noopener noreferrer">Открыть на Диске ↗</a></td>`;
+          if (fields[column].id==='conference' && /^https:\/\/(?:telemost(?:\.360)?\.yandex\.ru\/j\/\d+|(?:[a-z0-9-]+\.)?zoom\.us\/j\/\d+(?:\?pwd=[\w.-]+)?)$/.test(value))
+            return `<td><a href="${esc(value)}" target="_blank" rel="noopener noreferrer">${value.includes('zoom.us')?'Zoom':'Телемост'} ↗</a></td>`;
           const viewer = active==='bim-models'&&i===linkIndex ? modelViewerLink(row) : '';
           return i === linkIndex
             ? `<td><button class="project-register-row" type="button" data-row="${index}" title="${esc(value)}">${content}</button>${viewer?`<a class="project-register-open" href="${esc(viewer)}">Открыть в 3D</a>`:''}</td>`
@@ -233,6 +239,7 @@
       if (!active) return;
       const marker = ++seq;
       status.textContent = 'Читаем реестр…';
+      find('federate').hidden = active!=='bim-models'||!!window.uvTeam;
       find('export').disabled = true;
       find('table').setAttribute('aria-busy','true');
       try {
@@ -275,6 +282,7 @@
     }
 
     async function select(id, record=null) {
+      find('calendar').hidden = !['meeting-log','meeting-actions','meeting-weekly-schedule','vks-materials','protocols','minutes-items'].includes(id) || !Array.from(catalog.options).some(o=>o.value==='meeting-log');
       active=id; query=''; queryInput.value=''; offset=0; page=null;
       const current = new URL(location.href);
       current.searchParams.set('register',id);
@@ -535,6 +543,16 @@
       const objectName = register==='objects' ? row.cells[fields.findIndex(field=>field.id==='object')] : '';
       dialog.querySelector('h2').textContent = register==='objects' ? objectName || 'Карточка объекта' : 'Карточка записи';
       const fieldIds = new Set(fields.map(field=>field.id));
+      const heading = dialog.querySelector('h2');
+      if(register==='meeting-log'){
+        const day=row.cells[fields.findIndex(f=>f.id==='date')];
+        const href='/?'+new URLSearchParams({project,day,meeting:id})+'#calendar';
+        heading.innerHTML='<a href="'+esc(href)+'">Календарь · '+esc(day)+' ↗</a>';
+      }
+      if(register==='vks-materials'){
+        const url=row.cells[fields.findIndex(f=>f.id==='url')];
+        if(/^https:\/\/disk\.(?:360\.)?yandex\.ru\/[di]\//.test(url)) heading.innerHTML='<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Открыть на Диске ↗</a>';
+      }
       const review = ['file_id','review','basis','stage','object','document_kind'].every(field=>fieldIds.has(field));
       const editable = !window.uvTeam && fieldIds.has('document_kind') && (register==='documents' || review);
       const viewer = register==='bim-models' && !window.uvTeam ? modelViewerLink(row) : '';

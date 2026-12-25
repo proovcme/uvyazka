@@ -131,7 +131,9 @@ def iter_blocks(source: Path | io.BytesIO, suffix: str):
             for sheet in book:
                 cached_sheet = cached[sheet.title]
                 max_row, max_column = sheet.max_row or 0, sheet.max_column or 0
-                if max_row > MAX_ROWS or max_column > 512 or max_row * max_column > MAX_CELLS:
+                # The sheet dimension includes formatting. Bound allocation here and
+                # check the 512-column data limit on actual cells below.
+                if max_row > MAX_ROWS or max_column > 16384 or max_row * max_column > MAX_CELLS:
                     raise ValueError("Workbook sheet exceeds row/column/cell bounds")
                 for row_number, (row, values) in enumerate(zip(sheet.iter_rows(), cached_sheet.iter_rows(values_only=True)),1):
                     if row_number > MAX_ROWS:

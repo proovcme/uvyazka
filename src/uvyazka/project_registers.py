@@ -7,6 +7,7 @@ import json
 import math
 import re
 
+from .lookup import Lookup
 from .core import connection, encode, now
 
 SCHEMA = """
@@ -165,6 +166,34 @@ class ProjectRegisters:
             db.executemany("insert into project_register_rows values (?,?,?,?,?,?)", prepared)
         return {"id": register_id, "revision": revision, "row_count": len(prepared)}
 
+    def search(self, query, offset=0):
+        if not 1 <= len(query.strip()) <= 500 or offset < 0:
+            raise ValueError("Проверьте запрос и номер страницы")
+        lookup = Lookup(query)
+        hits = []
+        with connection(self.db_path, readonly=True) as db:
+            if not db.execute("select 1 from sqlite_master where name='project_registers'").fetchone():
+                return dict(items=[], total=0, next_offset=None)
+            for reg, title, key, cells in db.execute("""
+                    select r.register_id,g.title,r.row_id,r.cells from project_register_rows r
+                    join project_registers g on g.id=r.register_id order by r.register_id,r.position"""):
+                values = [str(x) for x in json.loads(cells) if x is not None and x != ""]
+                line = " · ".join(values)
+                score = lookup.rank(line)
+                if score is None:
+                    continue
+                relevant = [x for x in values if lookup.rank(x) is not None]
+                focus = min(relevant, key=len, default=line)
+                priority = (score, lookup.proximity(focus), not relevant, len(focus), len(line))
+                if not relevant:
+                    relevant = [x for x in values if any(word in x.casefold() for word, _, _ in lookup.terms)]
+                preview = " · ".join(dict.fromkeys(relevant + values))[:360]
+                hits.append((priority, dict(register_id=reg, title=title, row_id=key, preview=preview, rank=score)))
+        hits.sort(key=lambda hit: hit[0])
+        end = offset + 25
+        return dict(items=[hit[1] for hit in hits[offset:end]], total=len(hits),
+                    next_offset=end if end < len(hits) else None)
+
     def _selection(self, register_id, group_by, query, filters, row_id=None, *, sort_by=None, descending=False):
         self.workspace.valid_id(register_id)
         if not isinstance(query, str) or len(query) > 250:
@@ -190,7 +219,7 @@ class ProjectRegisters:
                 raise ValueError("Выберите корректные поля для отбора")
             chosen = [(columns[key], value.strip().casefold()) for key, value in filters.items() if value.strip()]
             group_columns = [columns[key] for key in grouping]
-            terms = query.casefold().split()
+            terms = Lookup(query) if query.strip() else None
             selected = []
             def search_text(value):
                 return str(value if value is not None else "").casefold()
@@ -207,7 +236,7 @@ class ProjectRegisters:
                     continue
                 if terms:
                     text = " ".join(search_text(value) for value in cells)
-                    if any(term not in text for term in terms):
+                    if terms.rank(text) is None:
                         continue
                 sources = json.loads(record["sources"])
                 pinned = next((entry.get("sha256") for entry in sources

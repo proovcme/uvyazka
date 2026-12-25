@@ -28,7 +28,7 @@ function locatorName(l) {
 }
 let current = '', projects = [], facts = [], checks = [], status = {}, summary = {}, view = 'home', offset = 0, timer;
 let analyticsProject='';
-const teamScreens = new Set(['home','events','site-plan','participants','work','registers','sharing']);
+const teamScreens = new Set(['home','events','site-plan','participants','work','registers','sharing','search','calendar']);
 const screenGroups = [
   ['Проект', [
     ['home','Главная','Объекты, этапы, ПД, модели, команда и переписка.'],
@@ -36,6 +36,7 @@ const screenGroups = [
     ['site-plan','Генплан','Выберите позицию на чертеже, чтобы открыть документацию и посмотреть участников работ.'],
     ['participants','Участники','Организации и специалисты по направлениям работ.'],
     ['sharing','Совместная работа','Доступ к проекту, участники и история действий.'],
+    ['calendar','Календарь совещаний','Время московское. Приглашения и плановые встречи не подтверждают участие.'],
     ['work','Дела и совещания','Поручения, встречи, протоколы и принятые решения.'],
     ['finance','Финансы','Бюджет, его исполнение и наблюдения из документов.'],
     ['search','Поиск в проекте','Поиск по документам и фрагментам с переходом к источнику.'],
@@ -76,7 +77,7 @@ const screenGroups = [
 const screens = new Map(screenGroups.flatMap(([,items])=>items).map(([id,title,description])=>[id,{title,description}]));
 screens.set('map',{title:'Карта экранов',description:'Рабочие разделы и инструменты Увязки.'});
 const globalScreens = new Set(['map','norms','equipment','intake','portfolio']);
-const primaryRoutes = ['home','events','site-plan','participants','work','finance','search','sharing','portfolio','map'];
+const primaryRoutes = ['home','events','site-plan','participants','work','calendar','finance','search','sharing','portfolio','map'];
 const headerRoutes = ['documents','registers','viewer','schedule'];
 const analyticsRoutes = new Set(['overview','tep','facts','summary','rooms','capacity','quantities','checks']);
 const financeRegisters = ['contract-totals','budget','budget-execution'];
@@ -249,6 +250,7 @@ async function renderScreen(host, revision) {
     }
     if(!await loadAnalytics(revision)||!host.isConnected)return;
   }
+  if(view==='calendar'){await window.UvyazkaCalendar.mount(host,current);return;}
   if(view==='work'){
     await window.UvyazkaMeetingWork.mount(host,current);
     return;

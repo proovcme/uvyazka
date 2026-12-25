@@ -56,7 +56,7 @@
     const sharepoint = registers.has('sharepoint-sources') ? escape(registerLink(project,'sharepoint-sources')) : '';
     const meetings = registers.has('meeting-weekly-schedule') ? escape(registerLink(project,'meeting-weekly-schedule')) : '';
     if(window.uvTeam){
-      root.innerHTML=`<div class="project-home-grid">${[['events','Лента событий'],['site-plan','Генплан'],['participants','Участники'],['work','Дела и совещания'],['registers','Реестры'],['sharing','Обсуждение и профиль']].map(([key,title])=>
+      root.innerHTML=`<div class="project-home-grid">${[['events','Лента событий'],['site-plan','Генплан'],['participants','Участники'],['work','Дела и совещания'],['calendar','Календарь совещаний'],['registers','Реестры'],['sharing','Обсуждение и профиль']].map(([key,title])=>
         `<section class="project-home-card"><h2><a href="#${key}">${title} ↗</a></h2></section>`).join('')}
         ${sharepoint?`<section class="project-home-card"><h2><a href="${sharepoint}">SharePoint ↗</a></h2></section>`:''}
         ${meetings?`<section class="project-home-card"><h2><a href="${meetings}">График совещаний ↗</a></h2></section>`:''}</div>`;
@@ -69,7 +69,8 @@
         ${registers.has('organizations')?'<a href="#participants">Участники ↗</a>':''}
         ${registers.has('design-responsibilities')?`<a href="${escape(registerLink(project,'design-responsibilities'))}">Дизайн</a>`:''}
         ${sharepoint?`<a href="${sharepoint}">SharePoint ↗</a>`:''}
-        ${meetings?`<a href="${meetings}">График совещаний ↗</a>`:''}
+        ${registers.has('meeting-log')?'<a href="#calendar">Календарь совещаний ↗</a>':''}
+          ${meetings?`<a href="${meetings}">График совещаний ↗</a>`:''}
         <a href="#sharing">Совместная работа</a></nav>
       ${primary.length?`<div class="project-home-grid">${primary.map(section=>`
         <section class="project-home-card">

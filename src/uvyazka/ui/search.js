@@ -14,7 +14,7 @@ window.UvyazkaSearch = (() => {
       <code>SHA-256 ${esc(x.sha256)}</code><p>Читатель ${esc(x.parser_revision)}${x.similarity==null?'':' · близость '+esc(x.similarity)}</p></details></div></section>`;
   }
   async function mount(host,project){
-    host.innerHTML=`<section class="project-search"><div class="panel"><form data-search-form class="memory-search-form"><label>Найти в проекте<input data-query maxlength="500" required placeholder="Например: питание насосов повышения давления" autocomplete="off"></label><label>Режим<select data-mode><option value="hybrid">Совмещённый</option><option value="literal">Точный</option><option value="semantic">По смыслу</option></select></label><button class="rvt-primary" type="submit">Найти</button></form><p class="detail-info">Марки и ID с цифрами ищутся точно. Поиск по смыслу помогает найти формулировки смежников; результаты ещё требуют чтения источника.</p></div><details class="panel memory-index"><summary>Подготовка поиска по смыслу <span data-status>Читаем состояние…</span></summary><p data-coverage></p><p>Индекс содержит подготовленные текстовые блоки и явно сохранённые области PDF. Непрочитанные файлы и остальные области сканов в него не входят.</p><button data-build disabled>Подготовить индекс</button> <button data-stop hidden>Остановить после порции</button><p data-progress role="status"></p><p data-setup hidden>Для включения настройте локальный worker командой <code>uvyazka configure-embeddings</code>. Точный поиск уже доступен.</p></details><p data-error role="alert"></p><p data-result-status role="status"></p><div data-results></div></section>`;
+    host.innerHTML=`<section class="project-search"><div class="panel"><form data-search-form class="memory-search-form"><label>Найти в проекте<input data-query maxlength="500" required placeholder="Например: питание насосов повышения давления" autocomplete="off"></label><label>Режим<select data-mode><option value="hybrid">Совмещённый</option><option value="literal">Точный</option><option value="semantic">По смыслу</option></select></label><button class="rvt-primary" type="submit">Найти</button></form><p class="detail-info">Марки и ID с цифрами ищутся точно. Поиск по смыслу помогает найти формулировки смежников; результаты ещё требуют чтения источника.</p></div><details class="panel memory-index"><summary>Подготовка поиска по смыслу <span data-status>Читаем состояние…</span></summary><p data-coverage></p><p>Индекс содержит подготовленные текстовые блоки и явно сохранённые области PDF. Непрочитанные файлы и остальные области сканов в него не входят.</p><button data-build disabled>Подготовить индекс</button> <button data-stop hidden>Остановить после порции</button><p data-progress role="status"></p><p data-setup hidden>Для включения настройте локальный worker командой <code>uvyazka configure-embeddings</code>. Точный поиск уже доступен.</p></details><p data-error role="alert"></p><p data-result-status role="status"></p><div data-register-results></div><div data-results></div></section>`;
     const root=host.firstElementChild,$=s=>root.querySelector(s),alive=()=>root.isConnected;
     const route = new URLSearchParams(location.search);
     const initialQuery = route.get('project')===project ? route.get('search_query') || '' : '';
@@ -39,9 +39,40 @@ window.UvyazkaSearch = (() => {
           ${item.relative_path ? `<small>${esc(item.relative_path)}</small>` : ''}</li>`;
       }).join('');
     }
+    const team = Boolean(window.uvTeam);
+    $('.detail-info').textContent = 'В реестрах и названиях файлов можно менять порядок слов. Учитываем окончания, е и ё, одну опечатку в длинном слове. Цифры не исправляем.';
+    if(team){
+      $('.memory-index').hidden = true;
+      $('[data-mode]').parentElement.hidden = true;
+      $('.detail-info').textContent = 'Поиск по записям реестров проекта с учётом окончаний и опечаток.';
+    }
+    async function records(query, generation, offset=0){
+      const box = $('[data-register-results]');
+      if(!offset) box.textContent = 'Ищем в реестрах…';
+      try {
+        const params = new URLSearchParams({project_id:project,q:query,offset});
+        const response = await fetch('/api/project-registers/search?' + params);
+        const data = await response.json();
+        if(!alive() || generation!==searchGeneration)return;
+        if(!response.ok)throw Error(data.error);
+        if(!offset)box.innerHTML = `<section class="panel memory-hit"><h2>Записи реестров · ${data.total}</h2><ul class="memory-archive"></ul><button type="button">Показать ещё записи</button></section>`;
+        box.querySelector('ul').insertAdjacentHTML('beforeend',data.items.map(item=>{
+          const href='/?'+new URLSearchParams({project,register:item.register_id,record:item.row_id})+'#registers';
+          return `<li><a href="${esc(href)}">${esc(item.title)} ↗</a><span>${esc(item.preview)}</span>${item.rank===3?'<small>Возможная опечатка</small>':''}</li>`;
+        }).join(''));
+        const more=box.querySelector('button');
+        more.hidden=data.next_offset==null;
+        more.disabled=false;
+        more.onclick=()=>{more.disabled=true;records(query,generation,data.next_offset);};
+      } catch(e) {
+        if(alive() && generation===searchGeneration)box.textContent='Не удалось выполнить поиск по реестрам. Повторите запрос.';
+      }
+    }
     $('[data-search-form]').onsubmit=async e=>{
       e.preventDefault();const query=$('[data-query]').value.trim();if(!query)return;
       const generation=++searchGeneration,button=e.currentTarget.querySelector('button');button.disabled=true;
+      const matches = records(query,generation);
+      if(team){await matches;button.disabled=false;return;}
       $('[data-error]').textContent='';$('[data-result-status]').textContent='Ищем в архиве и в содержимом…';$('[data-results]').innerHTML='';
       try{
         const [archive,text] = await Promise.allSettled([
@@ -103,7 +134,7 @@ window.UvyazkaSearch = (() => {
       finally{clearInterval(timer);busy=false;if(alive()){$('[data-stop]').hidden=true;$('[data-progress]').textContent=`${failed?'Запуск прерван ошибкой.':stop?'Приостановлено.':'Запуск завершён.'} Обработано ${count} · ${Math.floor((Date.now()-start)/1000)} с. Готовые фрагменты сохранены.`;try{status(await request('status'));}catch(e){error(e);}}}
     };
     if (initialQuery) $('[data-search-form]').requestSubmit();
-    else try{const s=await request('status');if(alive())status(s);}catch(e){error(e);}
+    else if(!team)try{const s=await request('status');if(alive())status(s);}catch(e){error(e);}
   }
   return {mount};
 })();

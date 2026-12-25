@@ -6,6 +6,23 @@ from uvyazka.readers import read_blocks
 
 
 class ReaderTests(unittest.TestCase):
+    def test_excel_wide_styles_without_wide_values(self):
+        try:
+            from openpyxl import Workbook
+        except ImportError:
+            self.skipTest("readers extra not installed")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "style.xlsx"
+            book = Workbook()
+            book.active["A1"] = "Example"
+            book.active.cell(1, 1500).number_format = "0.00"
+            book.save(path)
+            self.assertIn("Example", read_blocks(path)[0]["text"])
+            book.active.cell(1, 1500).value = "outside"
+            book.save(path)
+            with self.assertRaisesRegex(ValueError, "beyond column 512"):
+                read_blocks(path)
+
     def test_multiline_csv_and_zero(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "sample.csv"

@@ -123,6 +123,7 @@ globalThis.UvyazkaModelData = (() => {
       $('[data-source-summary]').textContent = [
         item.object_count.toLocaleString('ru-RU') + ' прочитанных записей',
         item.coverage.status === 'partial' ? 'Покрытие частичное' : '',
+        item.coverage.measures ? `Величины IFC · ${item.coverage.measures.total} · Без пересчёта · ${item.coverage.measures.unknown}` : '',
         item.coverage.profile_failures?.some?.(profile => profile.profile === 'views') ? 'Виды и спецификации не прочитаны' : '',
         changed ? 'Оригинал изменён или недоступен' : '',
         item.source.original_file_reopened === false ? 'Данные из сохранённой сцены' : '',
@@ -352,8 +353,23 @@ globalThis.UvyazkaModelData = (() => {
     $('[data-close]').onclick = closeObject;
     dialog.addEventListener('cancel',() => {detailRun++;});
     for (const button of exportButtons) button.onclick = () => void download(button.dataset.export);
-    void loadFiles();
-    void loadDatasets();
+    const url=new URL(location.href)
+    const linked=url.searchParams.get('snapshot')
+    if(linked){
+      request('snapshot',{dataset_id:linked}).then(item=>{
+        if(!root.isConnected)return
+        fileQuery=item.source.relative_path||''
+        root.querySelector('[name=q]').value=fileQuery
+        void loadFiles()
+        void loadDatasets(item).then(()=>{
+          const oid=url.searchParams.get('model_object')
+          if(oid&&dataset?.dataset_id===linked&&root.isConnected)void openObject({object_id:oid})
+        })
+      }).catch(error=>fail(sourceStatus,error,'Снимок этой редакции не найден.'))
+    }else{
+      void loadFiles()
+      void loadDatasets()
+    }
   }
   return {mount};
 })();

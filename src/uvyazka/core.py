@@ -227,13 +227,15 @@ class Workspace:
                       db.execute("select alias,source_root from linked_source_folders order by alias")}
         return {"": primary, **linked}
 
-    def link_source_folder(self, project_id: str, alias: str, source_root: str) -> dict:
+    def link_source_folder(self, project_id: str, alias: str, source_root: str, *, _managed_cde=False) -> dict:
         self.valid_id(alias)
         path = Path(source_root).expanduser()
         if not path.is_absolute():
             raise ValueError("An absolute source_root is required")
         root = path.resolve(strict=True)
-        if not root.is_dir() or root.is_relative_to(self.home) or self.home.is_relative_to(root):
+        managed = (_managed_cde and alias.startswith("cde-") and
+                   root == self.db_path(project_id).parent / "cde" / alias)
+        if not root.is_dir() or (root.is_relative_to(self.home) and not managed) or self.home.is_relative_to(root):
             raise ValueError("Choose a source folder outside the project state")
         with connection(self.db_path(project_id)) as db:
             db.execute("begin immediate")

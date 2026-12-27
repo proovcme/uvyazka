@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Увязка · Совмещение XY</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--base:#0a1321;--panel:#111f32;--edge:#28394c;--sub:#a4b7ce;--ink:#eef5ff;--a:#ffa982;--b:#4fe6d0;--yellow:#ffe388}
+body{margin:0 auto;padding:24px clamp(14px,3vw,54px);max-width:1800px;background:var(--base);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,.bar,nav,footer,.metric,.actions,.modes,.sources>div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{margin-bottom:20px}header strong{font-size:19px;letter-spacing:-.4px}header span{color:var(--sub)}
+header svg{vertical-align:middle;margin-right:8px}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,2.4vw,36px);line-height:1.2;font-weight:600;letter-spacing:-.6px}
+h2{font-size:18px;font-weight:600}small,summary,.muted,footer{font-size:13px;color:var(--sub)}
+button,select{font:inherit;color:inherit;background:#182a40;border:1px solid #354659;border-radius:8px;padding:8px 12px;cursor:pointer;min-height:38px;max-width:100%}
+button:enabled:hover,select:hover{border-color:var(--b)}button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],#apply{color:#082328;background:var(--b);border-color:transparent;font-weight:600}
+:focus-visible{outline:2px solid var(--yellow);outline-offset:3px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 332px;gap:18px;margin:18px 0}
+article,aside{border-radius:16px;border:1px solid var(--edge);background:var(--panel);overflow:hidden}
+article{display:flex;flex-direction:column}nav,footer{padding:14px 18px}
+nav button{min-width:36px;padding:6px 10px}
+#stage{position:relative;flex:1;min-height:500px;background:radial-gradient(ellipse at 50% 50%,#163347,#0b1828 86%);border-block:1px solid var(--edge)}
+canvas{display:block;width:100%;height:100%;position:absolute;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+#cut{width:100%;accent-color:var(--b);margin:0}
+#pointer{position:absolute;left:15px;bottom:12px;padding:4px 8px;background:#0b1828cf;border-radius:5px;font:12px/1.4 Consolas,monospace;pointer-events:none}
+#compass{position:absolute;top:14px;right:14px;pointer-events:none}
+aside{padding:18px;align-self:start}
+.sources{display:grid;gap:12px;margin:14px 0}
+.sources>div{display:grid;grid-template-columns:minmax(0,1fr) 78px;padding-left:10px;border-left:3px solid currentColor}
+.sources>div:first-child,.old{color:var(--a)}
+.sources>div:last-child,.new{color:var(--b)}
+.sources small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sources select{color:var(--ink)}
+hr{border:0;border-bottom:1px solid var(--edge);margin:17px 0}
+#pairs{display:grid;gap:8px;margin:12px 0}
+.pair{display:grid;grid-template-columns:24px 1fr 1fr;align-items:center;gap:7px;min-width:0}
+.pair select{min-width:0;padding:6px;font-size:13px;width:100%}
+.pair b{font-size:15px;color:var(--yellow)}
+.metric{font-size:13px;color:var(--sub);padding:4px 0}
+.metric b{color:var(--ink);font:600 14px Consolas,monospace}
+#result{background:#0b192a;border-radius:10px;padding:10px 12px;margin:12px 0;overflow-wrap:anywhere}
+#note{margin-top:10px;color:var(--sub);font-size:13px}
+#apply{width:100%}.actions{justify-content:flex-start}.actions button{flex:1;font-size:13px}
+details{border-top:1px solid var(--edge);padding:12px 0 0;color:var(--sub);overflow-wrap:anywhere}
+summary{cursor:pointer}details p{margin:8px 0}#badge{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--b)}
+input{accent-color:var(--b)}
+@media(max-width:940px){main{grid-template-columns:100%}#stage{min-height:55vh}aside{width:100%}nav,footer{padding:10px}body{padding-top:16px}}
+@media(max-width:500px){#stage{min-height:420px}nav button{padding:6px 8px}nav{gap:6px}nav div{gap:4px}header span{display:none}header strong{font-size:16px}.actions{gap:6px}}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap}
+#register{border-color:var(--b);color:var(--b)}
+#sheet{color:inherit;background:var(--panel);border:1px solid var(--edge);border-radius:16px;width:min(670px,94vw);padding:22px}
+#sheet::backdrop{background:#040b17cc}
+#sheet form,#sheet section{display:grid;gap:12px}
+#sheet section{grid-template-columns:repeat(2,minmax(0,1fr))}
+#sheet input{display:block;width:100%;margin-top:5px;border:1px solid #405068;border-radius:8px;font:inherit;color:var(--ink);background:var(--base);padding:9px}
+#sheet label{color:var(--sub)}
+#sheet output{color:var(--yellow)}
+#history{margin-top:14px}
+#history p{margin:8px 0}
+#history button{margin-bottom:8px}
+#history .warning{color:var(--yellow)}
+#lens[aria-pressed=true]{background:var(--yellow)}
+@media(max-width:540px){#sheet section{grid-template-columns:1fr}#sheet{padding:14px}.toolbar{width:100%}.toolbar button{font-size:12px}}
+#survey,#approval{width:min(590px,94vw);padding:22px;border:1px solid var(--edge);border-radius:16px;background:var(--panel);color:inherit}
+dialog::backdrop{background:#040b17cc}
+dialog form{display:grid;gap:12px}
+dialog :is(input:not([type=checkbox]),select){width:100%;margin-top:4px;padding:8px 10px;background:var(--base);border:1px solid #405068;border-radius:8px;font:inherit;color:var(--ink)}
+dialog label{font-size:13px;color:var(--sub)}
+dialog [type=submit]{background:var(--b);color:var(--base);font-weight:600}
+dialog output{color:var(--yellow)}
+#survey .pair{grid-template-columns:1fr 1fr}
+#surveyTab{border-color:var(--b);color:var(--b)}
+#surveyTab[aria-pressed=true]{color:var(--base)}
+#surveyPanel{overflow-wrap:anywhere}
+#surveyPanel select{width:100%;margin:12px 0}
+#summaryStrip{display:flex;gap:2px;height:7px;overflow:hidden;border-radius:5px;margin-bottom:8px}
+#summaryText{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:12px}
+#pinList{overflow:auto;max-height:250px;display:grid;gap:3px;margin-top:8px}
+#pinList button{padding:7px 8px;display:flex;align-items:center;text-align:left;gap:8px;font-size:13px;background:transparent;border-color:transparent}
+#pinList button[aria-pressed=true]{background:#263f54;color:var(--ink);border-color:#4b6176}
+#pinList button:hover{border-color:var(--sub)}
+#pinList button:before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:var(--tone)}
+#pinList button b{color:var(--tone);font-weight:600;margin-left:auto}
+#pointCard{margin-top:12px;padding:14px;background:#0b192a;border-radius:12px}
+#pointCard small{display:block}
+#pointCard .bar{margin:8px 0}
+#pointCard .measure{font-size:24px;line-height:1.2;font-weight:600}
+#pinPlot{width:100%;height:136px;position:static;cursor:default;touch-action:auto}
+#surveyPanel details{margin-top:8px}
+#surveyPanel button{font-size:13px}
+#profile{padding:10px 18px 14px;border-top:1px solid var(--edge);background:#0b192a}
+#bars{display:flex;overflow:auto;gap:3px;margin-top:8px}
+#bars button{flex:1;min-width:51px;height:145px;background:transparent;border:1px solid transparent;color:var(--tone);font-size:12px;padding:4px;position:relative;overflow:hidden}
+#bars button[aria-pressed=true]{border-color:var(--tone);background:#172d42}
+#bars button:hover{border-color:var(--sub)}
+#bars i,#bars b,#bars span{position:absolute;left:0;width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bars b{top:3px}#bars span{bottom:4px;color:var(--sub)}
+#bars i{background:#48ddba14;border-block:1px dashed #45bba080}
+#bars i+em{position:absolute;left:calc(50% - 5px);width:10px;background:currentColor;border-radius:3px}
+#bars button:before{content:'';position:absolute;top:71px;left:0;right:0;height:1px;background:#65839d}
+#heightFields{border:1px solid var(--edge);border-radius:8px;padding:12px;margin:0;min-width:0}
+#heightFields label,#matches label{display:block;margin:6px 0}
+#matches select{max-width:100%}#matches{min-width:0}
+#survey form{grid-template-columns:minmax(0,1fr)}
+#axisSwitch button{flex:1}#axisSwitch{margin-bottom:10px}
+#markInfo{font-size:13px;border-left:2px solid var(--b);padding:3px 8px;margin:10px 0;background:#0c1a2a}
+#markInfo small{display:block}
+#matrix:not([hidden]){margin-top:10px;display:grid;gap:4px;overflow:auto;max-height:174px}
+#matrix button{padding:3px;white-space:nowrap;min-width:55px;min-height:32px;color:var(--tone);font-variant-numeric:tabular-nums}
+#matrix button[aria-pressed=true]{background:var(--tone);color:var(--base)}
+#deltaView{width:min(960px,95vw);max-height:92vh;padding:0;border:1px solid #354659;background:var(--panel);color:var(--ink);border-radius:16px}
+#deltaView>div{padding:18px 22px}
+#deltaView .bar{position:sticky;top:0;background:var(--panel);z-index:1;border-bottom:1px solid var(--edge)}
+#deltaBody{display:grid;gap:14px;overflow-wrap:anywhere}
+#deltaTitle:focus{outline:none}
+#deltaBody>*{min-width:0}
+#deltaBody .facts{display:flex;gap:10px;flex-wrap:wrap}
+#deltaBody .facts>div{flex:1;min-width:125px;background:#0a192a;padding:10px 14px;border-radius:9px}
+#deltaBody b{display:block;font-size:19px}
+#deltaBody .scroll{overflow:auto;max-height:310px}
+#deltaBody table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+#deltaBody td,#deltaBody th{padding:9px 12px;border-bottom:1px solid var(--edge);text-align:left}
+#deltaBody th{position:sticky;top:0;background:#172b44}
+@media(max-width:540px){#deltaView #deltaBody canvas{height:160px}}
+#deltaBody canvas{position:static;height:260px;cursor:default;border-radius:10px;background:#091727;touch-action:auto}
+.repeatPlot:not(:empty){border-radius:12px;padding:12px;background:#091727}
+.repeatPlot>div{display:grid;grid-template-columns:minmax(45px,15%) 1fr minmax(75px,18%);gap:10px;align-items:center;min-height:44px}
+.repeatPlot>div>div{position:relative;height:34px;background:linear-gradient(90deg,transparent 49.8%,#45637c 50%,transparent 50.2%)}
+.repeatPlot i,.repeatPlot em,.repeatPlot strong,.repeatPlot>div>div>span{display:block;position:absolute}
+.repeatPlot i{height:100%;background:#32dfbe18;border-inline:1px dashed #35a898}
+.repeatPlot em{height:2px;top:16px;background:#8fa4ba}
+.repeatPlot strong,.repeatPlot>div>div>span{top:50%;border-radius:50%;transform:translate(-50%,-50%);width:10px;height:10px}
+.repeatPlot>div>div>span{border:2px solid #d5e6f4;width:14px;height:14px;background:#091727}
+.repeatPlot small{text-align:right}
+@media(min-width:941px){main:has(#xrefPanel) article{align-self:start;position:sticky;top:10px}main:has(#xrefPanel) #stage{min-height:clamp(380px,55vh,800px)}}
+#xrefPanel,.pinReview{border:1px solid #335968;border-radius:12px;padding:14px;background:#102538}
+#xrefPanel{margin-bottom:16px;display:block}
+#xrefPanel label,#xrefPanel small,#xrefPanel select{display:block;width:100%;margin:7px 0}
+#xrefPanel .refNode{border-left:2px solid #477080;padding:5px 0 5px 9px}
+#xrefPanel .refNode:has(select:enabled){border-color:#41b6ac}
+#xrefPanel button{margin:4px 0}
+#xrefPanel a{color:var(--b)}
+.candidateStrip{display:grid;grid-template-columns:220px minmax(0,1fr);align-items:center;gap:12px;padding:12px;margin:10px 0;background:#091727;border-radius:10px}
+.candidateStrip svg{display:block;width:100%;font-size:11px}
+.candidateStrip>div:last-child{display:grid;gap:8px;max-height:225px;overflow:auto}
+.candidateStrip button{text-align:left;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.candidateStrip button strong{white-space:nowrap}
+@media(max-width:620px){.candidateStrip{grid-template-columns:minmax(0,1fr)}.candidatePlot{max-width:180px;margin:auto;width:100%}}
+.pinReview>div:first-child,.pinBand,.pinReview form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pinReview>div:first-child{justify-content:space-between}
+.pinReview select{max-width:100%;width:auto}
+.pinReview form{margin-top:10px;padding:0}
+.pinReview form input{flex:1;min-width:min(220px,100%)}
+.pinReview form button:first-of-type{background:var(--b);color:#082134;font-weight:600}
+.pinReview output:empty{display:none}
+.pinReview details{margin-top:12px}
+.pinBand{padding:10px 0}
+.pinBand>div{flex:1;min-width:0}
+.pinBand span{font-size:13px}
+.pinBand>span{font-size:22px;color:var(--sub)}
+.pinBand b{color:var(--a)}
+.pinBand>div:last-child b{color:var(--b)}
+</style></head>
+<body>
+<header><strong><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke-width="3" stroke-linecap="round"><path stroke="#4fe6d0" d="M3 4l8 9L3 22M23 4l-8 9 8 9"/><path stroke="#fff" d="M7 13h12"/></svg>Увязка　<span>/　СОД</span></strong>
+<div class="toolbar"><button id="arrayChanges" hidden>Изменения массива</button><button id="surveyTab" aria-pressed="false">Опоры и допуски</button><button id="register" hidden>Сохранить привязку</button>
+<button id="export" disabled>Скачать параметры ↓</button></div></header>
+<div class="bar"><h1>Совмещение чертежей</h1><span id="badge">Исходные координаты</span></div>
+<main><article>
+<nav><div class="modes"><button aria-pressed="true" id="swipe">Шторка</button><button aria-pressed="false" id="over">Наложение</button><button aria-pressed="false" id="diff">Различия</button></div>
+<div class="modes"><button id="lens" aria-pressed="false">Лупа ×3</button><button id="minus" aria-label="Уменьшить">−</button><button id="fit">Вписать</button><button id="plus" aria-label="Увеличить">+</button></div></nav>
+<div id="stage"><canvas aria-label="Две редакции в плоскости XY"></canvas>
+<svg id="compass" width="52" height="52" viewBox="0 0 52 52" stroke="#a4b7ce" fill="none"><path d="M11 8v32h32M7 13l4-5 4 5m23 23 5 4-5 4"/><g stroke="none" fill="#bdd5e7" font-size="11"><text x="18" y="13">Y</text><text x="39" y="31">X</text></g></svg>
+<output id="pointer">XY · CAD</output></div>
+<div id="legend" hidden style="padding:10px 18px;background:#10293a"></div>
+<footer><span class="old" id="old"></span><span id="ratio"></span><span class="new" id="new"></span>
+<input id="cut" type="range" min="0" max="100" value="50" aria-label="Положение шторки">
+<label><input id="all" type="checkbox"> Показать удалённые от центра объекты</label>
+<span id="coverage"></span></footer>
+<section id="profile" hidden><div class="bar"><b>Отклонения по высоте · ΔH, мм</b><small id="benchmark"></small></div>
+<div id="bars"></div><small>Порядок каталога · пунктир показывает границы допуска · нажмите столбец для перехода к точке</small></section>
+</article>
+<aside>
+<div id="surveyPanel" hidden>
+  <h2>Геодезические опоры</h2>
+  <div class="bar"><button id="import" hidden>Импорт CSV</button><button id="surveyCsv" hidden>Ведомость ↓</button></div>
+  <p id="surveyNote" class="muted"></p>
+  <div id="catalog">
+    <select id="surveyPicker" aria-label="Каталог"></select>
+    <div id="axisSwitch" class="bar" hidden><button id="xyMode">План XY</button><button id="hMode">Высоты ΔH</button></div>
+    <div id="markInfo" hidden></div>
+    <button id="heightChanges" hidden>Сравнить проверки ΔH</button>
+    <div id="summaryStrip"></div><div id="summaryText"></div>
+    <div id="pointCard"></div>
+    <div id="gridPins" hidden><div class="bar"><small id="gridSize"></small><button id="nextGrid">Массив ↗</button></div><div id="matrix" hidden></div></div>
+    <div id="pinList"></div>
+    <details><summary>Источник и привязка</summary><div id="catalogInfo"></div></details>
+  </div>
+</div>
+<div id="alignmentPanel">
+<h2>Единицы чертежей</h2><div class="sources"></div>
+<small>Проверьте единицы вставки по проекту. Вид сверху, ось X направлена вправо.</small>
+<hr><h2>Привязка по точкам</h2>
+<p class="muted">A — начало, B — направление. Точка C служит для независимой проверки.</p>
+<div id="pairs"></div>
+<label id="raw-note" hidden><input type="checkbox" id="raw" checked> Ломаные без нормали · исходные XY, вне привязки по точкам</label>
+<div id="result" aria-live="polite"></div>
+<button id="apply">Применить к виду</button>
+<p id="note"></p>
+<div id="history"></div>
+</div>
+</aside></main>
+<dialog id="deltaView"><div class="bar"><h2 id="deltaTitle" tabindex="-1" autofocus></h2><button id="deltaCsv">Ведомость ↓</button><button id="deltaClose" aria-label="Закрыть">×</button></div><div id="deltaBody"></div></dialog>
+<dialog id="survey"><form>
+<div class="bar"><h2>Импорт каталога опор</h2><button type="button" aria-label="Закрыть">×</button></div>
+<small>CSV до 96 КиБ, до 2000 строк. Обязательны id, x, y. Дополнительно — z, before, after и tolerance_mm. Для каждого чертежа укажите Handle объекта POINT. При отсутствии столбца используется id.</small>
+<button id="sample" type="button">Скачать шаблон по точкам чертежей ↓</button>
+<label>Каталог<input type="file" name="file" accept=".csv,.txt,.tsv" required></label>
+<div class="pair"><label>Единицы<select name="unit" required><option value="">Выберите</option><option value="m">м</option><option value="mm">мм</option><option value="cm">см</option></select></label>
+<label>Оси в виде CAD<select name="axes" required><option value="">Выберите</option><option value="xy">X вправо, Y вверх</option><option value="yx">Y вправо, X вверх</option></select></label></div>
+<label>Общий допуск XY, мм<input name="default" inputmode="decimal" placeholder="Без значения — только измерение"></label>
+<small>Допуск строки имеет приоритет. Сравнивается расстояние в плане до новой точки.</small>
+<label><input id="heightCheck" type="checkbox"> Проверить высоты по Z точек и отметкам каталога</label>
+<fieldset id="heightFields" hidden disabled>
+<label>Сравнить с предыдущей проверкой<select name="previous" id="priorCheck"></select></label>
+<label id="radiusRow" hidden>Радиус поиска по XY, мм<input name="radius" inputmode="decimal" placeholder="Пусто — только совпадающие пути"><small>Для точек со сменой пути. Радиус не меняет допуски.</small></label>
+<label id="reasonRow" hidden>Основание изменения<input name="reason" maxlength="500"></label>
+<label>Паспорт репера<select id="passport" name="passport"></select></label>
+<label id="measuredOn" hidden>Дата измерений<input type="date" name="measured"></label>
+<label>Система высот каталога<input name="datum" required maxlength="180"></label>
+<div class="pair"><label>Репер каталога<input name="benchmark" required maxlength="160"></label>
+<label>Допуск ±ΔH, мм<input name="limit" inputmode="decimal"></label></div>
+<div class="pair"><label>Репер первой редакции<input name="before" required maxlength="160"></label>
+<label>Репер второй редакции<input name="after" required maxlength="160"></label></div>
+<small id="datums"></small>
+<label><input name="meaning" type="checkbox" required> Проверены реперы и смысл Z, включая нулевые значения. Координаты и высоты каталога в одних единицах.</label>
+</fieldset>
+<div id="matches"></div>
+<label>Источник координат и допуска<input name="basis" maxlength="500" required placeholder="Документ, редакция, пункт"></label>
+<label><input name="confirmed" type="checkbox" required> Каталог приведён к системе первой редакции <span id="frame"></span></label>
+<output role="alert"></output><button type="submit">Импортировать и проверить</button>
+</form></dialog>
+<dialog id="approval"><form>
+<div class="bar"><h2>Учесть согласование</h2><button type="button" aria-label="Закрыть">×</button></div>
+<p id="approvalNote"></p>
+<label>Наименование документа<input name="document" required maxlength="250"></label>
+<label>Номер<input name="number" required maxlength="100"></label>
+<label>Дата<input name="issued_on" type="date" required></label>
+<label>Кто согласовал<input name="signer" required maxlength="200"></label>
+<output role="alert"></output><button type="submit">Записать реквизиты</button>
+</form></dialog>
+<dialog id="sheet"><form>
+<div class="bar"><h2>Сохранить привязку XY</h2><button type="button" aria-label="Закрыть">×</button></div>
+<small>Выбранные пары и единицы сохранятся с обеими редакциями. Если система высот неизвестна, укажите это явно.</small>
+<section></section>
+<label>Основание<input name="basis" placeholder="Документ, редакция, лист" maxlength="500" required></label>
+<output role="alert"></output><button type="submit">Записать в проект</button>
+</form></dialog>
+<details><summary>Источники и границы сравнения</summary>
+<p>В режиме «Различия» скрываются примитивы с одинаковыми Handle, типом, последовательностью вершин XY и радиусом в пределах 0,000001 единицы вида. Это порог округления для визуализации. Содержимое текста, высота, оформление и параметры объектов в этом режиме не сравниваются. Для них используйте таблицу различий в СОД.</p>
+<p>Привязка новой редакции к прежней в плоскости XY. Для пар выбраны точки, центры окружностей или первые вершины. Совпадающие Handle — подсказка. Проверьте соответствие по чертежам. Поворот и перенос применяются только к виду. Масштаб определяется выбранными единицами. Преобразования геодезических систем, высоты и соответствие проекту требуют отдельной проверки.</p>
+<p>Показаны отрезки, полилинии с прямыми и дугами, окружности, точки и места вставки текстов. Дуги показаны хордами с шагом до 2,5°. Во вставках и выбранных Xref показаны только опоры POINT. Знаменатель включает все записи элементов снимка. Повторяющиеся и пустые идентификаторы исключены.</p>
+<div id="info"></div></details>
+<script type="application/json" id="data"><!--payload--></script>
+<!--script--></body></html>

@@ -18,7 +18,7 @@ export const icon=(name:string)=>`<svg viewBox="0 0 24 24" aria-hidden="true" fi
 export const workspaceShell=`
 <header class="app-header">
  <div class="project-bar">
-  <a class="project-bar-brand" id="memory-link" href="/" aria-label="Увязка — обзор проекта"><span class="project-bar-mark" aria-hidden="true">У</span>Увязка</a>
+  <a class="project-bar-brand" id="memory-link" href="/" aria-label="Увязка — обзор проекта"><img class="project-bar-mark" src="${new URL('../../src/uvyazka/ui/uvyazka.svg',import.meta.url).href}" alt="Увязка" width="110" height="30"></a>
   <div class="project-bar-context"><span class="project-bar-name" id="viewer-project-name">Проект</span></div>
   <nav class="project-bar-nav" aria-label="Представления проекта"><a id="back" data-project-exit href="/#documents">Документы</a><a id="viewer-model-register" data-project-exit href="/?register=bim-models#registers">Реестр моделей</a><span id="mode-view" class="project-bar-current" aria-current="page">3D-вьювер</span><button type="button" id="mode-simulate" hidden>Сценарий</button></nav>
  </div>

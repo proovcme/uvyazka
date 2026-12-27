@@ -19,6 +19,8 @@ import sys
 from tempfile import TemporaryFile
 
 from .outlook_mail import normalize_text
+from .outlook_delivery import linked,kind
+from .outlook_dsn import extract
 
 
 _REFERENCE = re.compile(r"outlook-cache:([a-f0-9]{32}):([0-9.]{1,250}):([0-9]{1,12})")
@@ -88,7 +90,7 @@ def timestamp(value):
 
 
 def _properties(item, tags):
-    return {entry.entry_type: entry for record in item.record_sets for entry in record.entries
+    return {entry.entry_type: entry for record in getattr(item,'record_sets',()) for entry in record.entries
             if entry.entry_type in tags}
 
 
@@ -120,12 +122,16 @@ def fields(message, reference):
     for kind, key in enumerate(("To", "Cc", "Bcc"), 1):
         recipients.extend({"name": name, "address": address, "type": kind}
                           for name, address in getaddresses([str(mail.get(key, ""))]) if name or address)
-    props = _properties(message, {0x1035, 0x5D01, 0x0E04, 0x0E03}) if not address or not mail.get("Message-ID") else {}
+    props = _properties(message, {0x1035, 0x1042, 0x1046, 0x001A, 0x5D01, 0x0E04, 0x0E03})
 
     def fallback(header, tag):
         return str(mail[header]) if mail.get(header) else props[tag].data_as_string if tag in props else ""
 
     return {"reference": reference, "message_id": fallback("Message-ID", 0x1035),
+            "in_reply_to":fallback("In-Reply-To",0x1042),"original_id":fallback("Original-Message-ID",0x1046),
+            "message_class":props[0x001A].data_as_string if 0x001A in props else _text(getattr(message,"message_class",""),message),
+            "auto_submitted":str(mail.get("Auto-Submitted","")), "report_type":mail.get_param("report-type") or "",
+            "failed_to":str(mail.get("X-Failed-Recipients","")),
             "subject": message.subject or str(mail.get("Subject", "")), "sender": message.sender_name or name,
             "sender_address": address or (props[0x5D01].data_as_string if 0x5D01 in props else ""),
             "to": fallback("To", 0x0E04), "cc": fallback("Cc", 0x0E03),
@@ -172,6 +178,22 @@ def attachment_info(attachment, number):
             "method": values[0x3705].data_as_integer if 0x3705 in values else None,
             "mime_type": values[0x370E].data_as_string if 0x370E in values else "",
             "hidden": values[0x7FFE].data_as_boolean if 0x7FFE in values else False}
+
+
+def reports(message,info):
+    if not info.get("has_attachments") or kind(info) not in ("failed","report"):
+        return
+    items=[]
+    def descriptors():
+        for i,item in enumerate(message.attachments):
+            items.append(item)
+            yield attachment_info(item,i)
+    def load(meta,limit):
+        if meta["method"] not in (1,None) or not meta["size"]:
+            return
+        raw=items[meta["number"]].read_buffer(min(limit+1,meta["size"]))
+        return raw if len(raw)==meta["size"] else None
+    extract(info,descriptors(),load)
 
 
 def locate(root, coordinates, identifier):
@@ -228,6 +250,12 @@ def search(root, file_id, name, args):
                 locator = ".".join(map(str, (*path, index)))
                 ref = f"outlook-cache:{file_id}:{locator}:{message.identifier}"
                 info, _ = fields(message, ref)
+                if args.get("reply_to") and direction=="in":
+                    reports(message,info)
+                    if info.get("dsn",{}).get("partial"):
+                        limited.append({"mailbox":name,"folder":label,"examined":index,"limited":True})
+                if args.get("reply_to") and (direction!="in" or not linked(info,args["reply_to"])):
+                    continue
                 sender = normalize_text(info["sender"] + " " + info["sender_address"])
                 if args["sender"] and args["sender"] not in sender:
                     continue
@@ -252,6 +280,8 @@ def search(root, file_id, name, args):
 
 def read_message(message, reference, args, directory=None, remaining=0):
     info, headers = fields(message, reference)
+    if directory is None:
+        reports(message,info)
     text, body_format = body(message)
     attachments = []
     if directory is not None:

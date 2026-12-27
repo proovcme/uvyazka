@@ -164,7 +164,8 @@ def team_handler(workspace, project, origin=None):
                         reason=data.get('reason',''),task_version=data.get('task_version'),origin='human',
                         actor=actor))
                 if req.path=='/api/meetings/decide':
-                    return self.send(work.decide(data['proposal_id'],data['decision'],data.get('task'),actor=actor))
+                    return self.send(work.decide(data['proposal_id'],data['decision'],data.get('task'),actor=actor,
+                                                 account=user['login']))
                 return self._deny()
             except MeetingConflict as exc:
                 self.send({'error':str(exc)},status=409)

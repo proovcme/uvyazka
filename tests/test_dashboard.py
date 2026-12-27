@@ -45,8 +45,16 @@ class DashboardTests(unittest.TestCase):
                 with urlopen(base + "/") as response:
                     html=response.read().decode();self.assertIn("Увязка", html)
                     self.assertLess(html.index('/language.js'),html.index('/rvt.js'))
+                    self.assertIn('/workspace.css',html)
+                with urlopen(base + '/workspace.css') as response:
+                    self.assertEqual(response.headers.get_content_type(), 'text/css')
+                    self.assertIn('.screen-finder',response.read().decode())
                 with urlopen(base + '/language.js') as response:
                     self.assertIn('userMessage',response.read().decode())
+                for resource in ('uvyazka.svg','uvyazka-mark.svg'):
+                    with urlopen(base + '/' + resource) as response:
+                        self.assertEqual(response.headers.get_content_type(), 'image/svg+xml')
+                        self.assertIn('aria-label="Увязка"', response.read().decode())
                 run=Planning(workspace).list_runs("demo-a")["items"][0]
                 with urlopen(base + "/api/construction/run?project_id=demo-a&run_id="+run["run_id"]) as response:
                     self.assertEqual(json.load(response)["duration"],600)

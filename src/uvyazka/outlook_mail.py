@@ -66,6 +66,11 @@ def _number_key(value):
     return re.sub(r"[\s№]", "", text)
 
 
+def reply_ids(value):
+    """Conservative RFC 5322 msg-id tokens, never a substring or subject match."""
+    return re.findall(r"<[^<>\s@]+@[^<>\s@]+>",value or "")
+
+
 def _message_key(value):
     return str(value or "").strip().strip("<>").casefold()
 
@@ -304,7 +309,7 @@ class OutlookMail:
 
     def search(self, project_id, *, query="", sender="", from_date="", to_date="", mailbox="",
                project_terms=None, folder_scope="inbox_sent", include_body=False, limit=30, offset=0,
-               scan_limit=5000, backend="auto"):
+               scan_limit=5000, backend="auto",reply_to=None):
         project = self.workspace.project(project_id)
         if folder_scope not in {"inbox_sent", "all"}:
             raise ValueError("Выберите область: inbox_sent или all.")
@@ -323,6 +328,10 @@ class OutlookMail:
         terms.extend(normalize_text(query).split())
         filters = {"terms": terms, "sender": normalize_text(sender), "folder_scope": folder_scope, "from_date": first,
                    "to_date": last, "include_body": include_body, "limit": offset + limit, "scan_limit": scan_limit}
+        if reply_to is not None:
+            if reply_ids(reply_to)!=[reply_to]:
+                raise ValueError("У исходящего нет однозначного Message-ID")
+            filters["reply_to"]=reply_to
         selected = "profile" if backend == "auto" else backend
         result = self._search_backend(selected, mailbox, filters, offset, limit, skip_auxiliary=backend == "auto")
         if backend == "auto" and not result["complete"] and not result["examined"]:

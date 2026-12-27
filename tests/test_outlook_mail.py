@@ -103,10 +103,15 @@ def test_import_matches_existing_letter_and_preserves_originals(project):
     assert registers.record("correspondence", "existing")["row"]["cells"][4] == "Старое"
     batch = ProjectBatch(workspace, "test")
     changes = result["changes"]
+    from uvyazka.lifecycle_sources import search_sources
+    assert not search_sources(workspace, "test", channel="outlook")["items"]
     changes["tasks"] = [{"task_id": "act-mail", "values": {"name": "Проверить геодезию", "owner": "Инженер"}}]
     changes["links"] = [{"left_register": "meeting-actions", "left_row": "act-mail",
                         "right_register": "correspondence", "right_row": "existing", "basis": "Поручение из письма"}]
     batch.apply(changes, batch.preview(changes)["preview_token"], "mail-1")
+    quotes = search_sources(workspace, "test", query="СИНТЕТИЧЕСКОЕ", channel="outlook")["items"]
+    assert len(quotes) == 2 and {q["anchor"]["row_id"] for q in quotes} == {"existing"}
+    assert len({q["anchor"]["doc_id"] for q in quotes}) == 2
     card = registers.record("correspondence", "existing")
     assert card["row"]["cells"] == ["Официальное письмо", NUMBER, "Автор", "Адресат", "Саммари", "2026-12-01"]
     assert card["row"]["source_path"] == "official.pdf"
@@ -311,3 +316,21 @@ def test_native_msg_copy_preserves_body_and_file_attachment(tmp_path):
         del readback, copied, message, original
     finally:
         mapi.MAPIUninitialize()
+
+
+def test_notification_identity_and_recipient():
+    from uvyazka.outlook_delivery import headers,kind,notice
+    parent="<sent@demo.invalid>"
+    row=headers("Auto-Submitted: auto-replied; owner=x\r\nIn-Reply-To: "+parent+"\r\n")
+    assert kind(row)=="auto"
+    row.update(auto_submitted="no")
+    assert not kind(row)
+    row.update(message_class="REPORT.IPM.Note.NDR",received_at="2026-01-01",reference="ref",
+               body="Final-Recipient: rfc822; elsewhere@demo.invalid\nAction: failed\nStatus: 5.1.1")
+    addr="test@demo.invalid"
+    assert notice(row,parent,addr)["kind"]=="report"
+    row["body"]+="\nFinal-Recipient: rfc822; test@demo.invalid\nAction: delayed\nStatus: 4.2.2"
+    assert notice(row,parent,addr)["kind"]=="delayed"
+    assert notice(row,"<other@demo.invalid>",addr) is None
+    row.update(body="",failed_to="elsewhere@demo.invalid")
+    assert notice(row,parent,addr)["kind"]=="report"

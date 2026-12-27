@@ -6,6 +6,7 @@ import hashlib
 from importlib.util import find_spec
 import json
 import os
+import re
 from pathlib import Path
 from shutil import which
 from tempfile import NamedTemporaryFile
@@ -15,7 +16,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .core import connection, digest, encode, now
 from .ingest import scan
 from .meeting_minutes import propose_literal_tasks
-from .meeting_work import MeetingWork, _clean_date, _present
+from .meeting_work import MATERIAL_KINDS, MeetingWork, _clean_date, _present
 from .readers import SUPPORTED
 
 RECORDINGS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".mp4", ".webm", ".mkv", ".mov"}
@@ -50,6 +51,20 @@ class MeetingMaterials:
         record["suggestions"] = propose_literal_tasks(work, record, topic)
         return record
 
+    def telemost(self, project_id, meeting_id, topic="", meeting_date=""):
+        """Index just the exported subtitles of one meeting inside this project."""
+        if not isinstance(meeting_id, str) or not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}", meeting_id):
+            raise ValueError("Укажите номер встречи из архива Телемоста")
+        _clean_date(meeting_date)
+        if not isinstance(topic, str) or len(topic) > 250:
+            raise ValueError("Уточните тему встречи")
+        root = self.workspace.source_roots(project_id)[""].resolve(strict=True)
+        relative = f"telemost-mcp/Архив/{meeting_id}/Субтитры.srt"
+        path = root / relative
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("Субтитры этой встречи не найдены в проекте. Выберите файл SRT вручную.")
+        return self._index(project_id, relative, topic.strip() or "Телемост · " + meeting_id, meeting_date, "Телемост")
+
     def _base(self, project_id):
         root = Path(self.workspace.project(project_id)["source_root"]).resolve(strict=True)
         target = root / FOLDER
@@ -71,8 +86,10 @@ class MeetingMaterials:
         if ext in RECORDINGS and not audio_available():
             raise ValueError("Для записи подключите GigaAM и FFmpeg или добавьте готовую TXT-расшифровку.")
         _clean_date(meeting_date)
-        if len(topic) > 250 or kind not in {"Протокол", "Расшифровка"}:
+        if len(topic) > 250 or kind not in MATERIAL_KINDS:
             raise ValueError("Уточните тему и вид материала совещания.")
+        if ext in RECORDINGS and kind in {"Телемост", "Teams"}:
+            raise ValueError("Укажите готовую расшифровку или выберите вид «Расшифровка» для записи.")
         root, target = self._base(project_id)
         checksum = hashlib.sha256()
         with NamedTemporaryFile(dir=target, prefix=".meeting-", delete=False) as staging:

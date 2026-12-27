@@ -46,6 +46,29 @@
     }
   }
 
+  async function loadPlans(slot, project){
+    try {
+      const response=await fetch('/api/structure/lifecycle-recent?'+new URLSearchParams({project_id:project}))
+      if(!response.ok)throw Error('HTTP '+response.status)
+      const {items}=await response.json()
+      if(!slot.isConnected||!items.length)return
+      slot.innerHTML=`<div><h2>Последние проверки</h2><a href="#lifecycle">Все планы →</a></div>
+        ${items.map(item=>{
+          const href='/?'+new URLSearchParams({project,lc_plan:item.plan_id,lc_tab:item.tab,lc_version:item.revision})+'#lifecycle'
+          return `<a class="recent-plan" href="${escape(href)}">
+            <span><b>${escape(item.name)}</b><small>${escape(item.stage)}</small></span>
+            <span>№ ${item.revision} · ${escape(item.title)}</span>
+            <span>Замечаний при сохранении <b>${item.issues}</b></span><i aria-hidden="true">→</i></a>`
+        }).join('')}`
+      slot.hidden=false
+    }catch(error){
+      if(slot.isConnected){
+        slot.textContent='Не удалось загрузить последние проверки. Откройте раздел «Требования и решения».'
+        slot.hidden=false
+      }
+    }
+  }
+
   async function mount(host, project, catalog) {
     const registers = new Map(catalog.map(register=>[register.id, register]));
     const primary = sections.filter(section=>registers.has(section.id));
@@ -72,6 +95,7 @@
         ${registers.has('meeting-log')?'<a href="#calendar">Календарь совещаний ↗</a>':''}
           ${meetings?`<a href="${meetings}">График совещаний ↗</a>`:''}
         <a href="#sharing">Совместная работа</a></nav>
+      <section class="recent-plans" hidden></section>
       ${primary.length?`<div class="project-home-grid">${primary.map(section=>`
         <section class="project-home-card">
           <h2><a href="${escape(registerLink(project,section.id))}"><span>${section.name}</span>
@@ -94,6 +118,7 @@
       ${!primary.length&&!secondary.length?`<div class="panel project-home-empty"><p>${catalog.length?'Реестры проекта доступны в общем списке.':'В проекте ещё нет реестров.'}</p>
         <a href="${catalog.length?'#registers':'#documents'}">${catalog.length?'Открыть реестры':'Открыть документы'} →</a></div>`:''}`;
     host.replaceChildren(root);
+    loadPlans(root.querySelector('.recent-plans'),project)
     await Promise.all(primary.filter(section=>registers.get(section.id).row_count)
       .map(section=>loadRows(root.querySelector(`[data-preview="${section.id}"]`),project,section)));
   }

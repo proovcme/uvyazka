@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--home", help="Local state directory, outside source roots")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("projects")
+    p=sub.add_parser("cde-init-owner", help="Initialize an existing pre-role CDE connection as the local OS account")
+    p.add_argument("project_id")
+    p.add_argument("source_id")
     sub.add_parser("demo")
     sub.add_parser("rvt-status")
     sub.add_parser('cad-status')
@@ -34,6 +37,11 @@ def main(argv: list[str] | None = None):
     p = sub.add_parser("add-project"); p.add_argument("project_id"); p.add_argument("source_root"); p.add_argument("--name", required=True); p.add_argument("--location", default="")
     p = sub.add_parser("scan"); p.add_argument("project_id"); p.add_argument("--limit", type=int, default=100); p.add_argument('--doc-id',action='append',dest='doc_ids',help='Refresh only registered document IDs; repeat for multiple documents')
     p = sub.add_parser("status"); p.add_argument("project_id")
+    p = sub.add_parser("decision-readiness", help="Summarize selected checks before a decision")
+    p.add_argument("project_id")
+    p.add_argument("--verification", action="append", default=[], metavar="TASK_ID")
+    p.add_argument("--validation", action="append", default=[], metavar="TASK_ID")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("search"); p.add_argument("project_id"); p.add_argument("query")
     p = sub.add_parser("client-config"); p.add_argument("client", choices=["codex", "claude-desktop", "gemini-cli"])
     p = sub.add_parser("dashboard"); p.add_argument("--port", type=int, default=8772)
@@ -105,8 +113,17 @@ def main(argv: list[str] | None = None):
                       "pdf": generation["artifact"], "page_count": len(generation["pages"])}
             if generation.get("table_data"):
                 result["table_data"] = generation["table_data"]["artifact"]
+        elif args.action == "decision-readiness":
+            from .decision_readiness import decision_readiness, summary_text
+            result = decision_readiness(workspace, args.project_id, args.verification, args.validation)
+            if not args.json:
+                print(summary_text(result))
+                return
         elif args.action == "add-project":
             result = workspace.create_project(args.project_id, args.name, args.source_root, args.location)
+        elif args.action == "cde-init-owner":
+            from .cde_publish import migrate
+            result=migrate(workspace,args.project_id,args.source_id)
         elif args.action == "scan":
             from .ingest import scan
             result = scan(workspace, args.project_id, args.limit, doc_ids=args.doc_ids)

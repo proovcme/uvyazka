@@ -40,7 +40,7 @@
     const root = document.createElement('section');
     root.className = 'panel project-registers';
     root.innerHTML = `
-      <header class="project-register-head">
+      <div class="registry-toolbar"><header class="project-register-head">
         <label>Реестр<select data-catalog aria-label="Реестр" disabled></select></label>
         <a data-calendar hidden href="/?project=${encodeURIComponent(project)}#calendar">Календарь совещаний</a>
         <a data-federate hidden target="_blank" rel="noopener" href="/simulation/?project=${encodeURIComponent(project)}&amp;pick_models=1">Собрать сводную модель</a>
@@ -49,7 +49,7 @@
       <form class="project-register-query" data-query-form role="search">
         <label><span class="sr-only">Поиск по реестру</span><input type="search" data-query maxlength="250" placeholder="Поиск по реестру"></label>
         <button type="submit">Найти</button>
-      </form>
+      </form></div>
       <details class="project-register-settings" data-constructor>
         <summary>Конструктор <small data-settings-count></small></summary>
         <div class="project-register-settings-grid">
@@ -300,6 +300,7 @@
       const route = (screen, params = {}) => '/?' + new URLSearchParams({project,...params}) + '#'+screen;
       container.innerHTML = `<section class="project-object-work"><h3>Сверки и вопросы</h3><div data-object-tasks role="status">Читаем очередь проверок…</div>
         <div data-equipment-kit></div>
+        <div data-object-plans></div>
         <details data-create-review><summary>Начать сверку</summary>
           <form class="project-object-review-form"><label>Вопрос для сверки<input name="title" required maxlength="300"></label>
             <label>Что входит в проверку<textarea name="scope" required maxlength="6000"></textarea></label>
@@ -317,6 +318,11 @@
           <p data-files-error role="alert"></p><button type="button" data-more-files hidden>Показать ещё документы</button></section>`;
       const get = selector => container.querySelector(`[data-${selector}]`);
       if(!window.uvTeam)window.UvyazkaEquipmentKit.mount(get('equipment-kit'),project,objectId);
+      if(!window.uvTeam){
+        const plans=get('object-plans');
+        import('/lifecycle.js').then(module=>module.mountObjectPlans(plans,project,objectId,name))
+          .catch(error=>{plans.textContent=error.message});
+      }
       const more = get('more-files');
       const form = get('create-review').querySelector('form');
       const submit = form.querySelector('button[type="submit"]');

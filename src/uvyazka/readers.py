@@ -9,13 +9,15 @@ import zipfile
 from importlib.metadata import version, PackageNotFoundError
 
 READER_REVISION = "literal-readers-v1"
-SUPPORTED = {".txt", ".md", ".csv", ".tsv", ".pdf", ".docx", ".xlsx", ".xlsm", ".xls"}
+SUPPORTED = {".txt", ".md", ".csv", ".tsv", ".pdf", ".docx", ".xlsx", ".xlsm", ".xls", ".vtt", ".srt"}
 MAX_ROWS = 20000
 MAX_CELLS = 300000
 MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 
 
 def revision_for(suffix: str) -> str:
+    if suffix in {".vtt", ".srt"}:
+        return READER_REVISION + ";captions-v1;" + suffix[1:]
     package = {".pdf": "PyMuPDF", ".docx": "python-docx", ".xlsx": "openpyxl", ".xlsm": "openpyxl", ".xls":"xlrd"}.get(suffix)
     if not package:
         return READER_REVISION
@@ -66,7 +68,10 @@ def iter_blocks(source: Path | io.BytesIO, suffix: str):
     def block(text: str, locator: dict) -> dict:
         return {"text": text, "locator": locator}
 
-    if suffix == ".pdf":
+    if suffix in {".srt", ".vtt"}:
+        from .captions import captions
+        yield from captions(source.read_bytes() if isinstance(source, Path) else source.getvalue(), suffix)
+    elif suffix == ".pdf":
         try:
             import pymupdf
         except ImportError as exc:

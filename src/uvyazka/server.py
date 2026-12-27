@@ -124,7 +124,8 @@ def build_server(workspace: Workspace | None = None):
 
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False})
     def save_project_register(project_id: str, register_id: str, title: str, fields: list[dict], rows: list[dict],
-                              group_by: list[str] | None = None, expected_revision: int = 0) -> dict:
+                              group_by: list[str] | None = None, expected_revision: int = 0,
+                              reason: str | None = None) -> dict:
         """Save a complete register with optimistic revision. Fields have id and label; each row has
         id, ordered cells and optionally a relative source_path from this project. A save replaces
         the register's rows atomically. Use revision 0 for a new register. Source files are read-only.
@@ -133,7 +134,8 @@ def build_server(workspace: Workspace | None = None):
         from .meeting_work import TASKS
         if register_id == TASKS:
             raise ValueError("Для изменения поручений используйте propose_meeting_action и подтверждение в панели.")
-        return ProjectRegisters(memory, project_id).save(register_id, title, fields, rows, group_by or [], expected_revision)
+        return ProjectRegisters(memory, project_id).save(register_id, title, fields, rows, group_by or [],
+                                                        expected_revision, reason=reason)
 
     @mcp.tool(annotations=read)
     def preview_project_batch(project_id: str, changes: dict) -> dict:
@@ -331,6 +333,8 @@ def build_server(workspace: Workspace | None = None):
     register_yandex_disk(mcp)
     from .outlook_tools import register_tools as register_outlook
     register_outlook(mcp, memory)
+    from .power_platform import register_tools as register_power_platform
+    register_power_platform(mcp)
     return mcp
 
 

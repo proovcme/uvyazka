@@ -348,7 +348,7 @@ def test_dwg_model_space_points():
 
 
 def test_grid_matches_cad_instances():
-    import ezdxf
+    ezdxf = pytest.importorskip('ezdxf')
     from uvyazka.cde_points import expand
     doc=ezdxf.new()
     b=doc.blocks.new("A",base_point=(1,2,3))

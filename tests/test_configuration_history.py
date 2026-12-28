@@ -127,17 +127,27 @@ def test_detached_manifest_no_workspace(project,tmp_path):
     (external/"trusted.json").write_bytes(original)
     with arc.export(*args) as (f,_):
         (external/"bundle.zip").write_bytes(f.read())
-    def verify():
-        return subprocess.run([sys.executable,"-I","-S","check.py","bundle.zip","trusted.json"],
-                              cwd=external,capture_output=True,timeout=20).returncode
-    assert verify()==0
+    def verify(*options):
+        return subprocess.run([sys.executable,"-I","-S",*options,"check.py","bundle.zip","trusted.json"],
+                              cwd=external,capture_output=True,timeout=20)
+    direct = verify()
+    assert direct.returncode == 0, direct.stderr
+    # Simulate a redirected Windows stream on a machine without Cyrillic support.
+    legacy = ("-c", "import runpy,sys; sys.argv.pop(0); "
+              "sys.stdout.reconfigure(encoding='cp1252'); sys.stderr.reconfigure(encoding='cp1252'); "
+              "runpy.run_path(sys.argv[0], run_name='__main__')")
+    valid = verify(*legacy)
+    assert valid.returncode == 0, valid.stderr
+    assert "Состав и содержимое совпадают" in valid.stdout.decode("utf-8")
     (external/"trusted.json").write_bytes(b"{}")
-    assert verify()==1
+    invalid = verify(*legacy)
+    assert invalid.returncode == 1
+    assert "Проверка не пройдена" in invalid.stderr.decode("utf-8")
     (external/"trusted.json").write_bytes(original)
     with ZipFile(external/"bundle.zip","w") as archive:
         archive.writestr("manifest.json",original)
         archive.writestr("files/2.txt",b"unknown")
-    assert verify()==1
+    assert verify().returncode == 1
 
 
 def test_profile_revision_and_run(project):

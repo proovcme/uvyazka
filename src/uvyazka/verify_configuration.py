@@ -101,4 +101,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Redirected streams may use an ANSI code page that cannot represent Russian.
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     sys.exit(main())

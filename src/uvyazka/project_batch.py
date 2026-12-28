@@ -204,7 +204,7 @@ class ProjectBatch:
             for statement in (SCHEMA + LINK_SCHEMA + WORK_SCHEMA).strip().rstrip(";").split(";"):
                 db.execute(statement)
             for args in writes["rows"]:
-                upsert_register_row(db, *args)
+                upsert_register_row(db, *args, reason=changes["reason"])
             timestamp = now()
             for task_id, before, after in writes["tasks"]:
                 save_confirmed_task(db, task_id, after, before["sources"] if before else [])

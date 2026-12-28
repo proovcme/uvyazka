@@ -94,9 +94,16 @@ def validate_register_row(row_id, cells, source_path, sources, field_count):
         raise ValueError(f"Некорректные метаданные источника в строке {row_id}")
 
 
-def upsert_register_row(db, register_id, row_id, cells, source_path, sources):
-    previous = db.execute("select position from project_register_rows where register_id=? and row_id=?",
+def upsert_register_row(db, register_id, row_id, cells, source_path, sources, *, reason=None):
+    previous = db.execute("select position,cells,source_path,sources from project_register_rows where register_id=? and row_id=?",
                           (register_id, row_id)).fetchone()
+    if register_id != "meeting-actions":
+        from .im_journal import row_values, row_change
+        meta = db.execute("select title,fields,revision from project_registers where id=?", (register_id,)).fetchone()
+        fields = json.loads(meta["fields"])
+        before = row_values(fields,json.loads(previous[1]),previous[2],json.loads(previous[3])) if previous else None
+        row_change(db,register_id,row_id,meta["title"],meta["revision"]+1,before,
+                   row_values(fields,cells,source_path,sources),reason)
     position = previous[0] if previous else db.execute(
         "select coalesce(max(position)+1,0) from project_register_rows where register_id=?", (register_id,)
     ).fetchone()[0]
@@ -121,7 +128,9 @@ class ProjectRegisters:
             entries = db.execute("select id,title,revision,updated_at,row_count from project_registers order by rowid")
             return {"registers": [dict(row) for row in entries]}
 
-    def save(self, register_id, title, fields, rows, group_by=(), expected_revision=0):
+    def save(self, register_id, title, fields, rows, group_by=(), expected_revision=0, reason=None):
+        if reason is not None and (not isinstance(reason,str) or not reason.strip() or len(reason)>2000):
+            raise ValueError("Уточните причину изменения реестра")
         self.workspace.valid_id(register_id)
         if not isinstance(title, str) or not title.strip() or len(title) > 160:
             raise ValueError("Укажите название реестра до 160 символов")
@@ -157,6 +166,8 @@ class ProjectRegisters:
             if expected_revision != (current[0] if current else 0):
                 raise ValueError("Реестр изменился. Обновите представление перед сохранением")
             revision = expected_revision + 1
+            from .im_journal import register_changes
+            register_changes(db,register_id,title.strip(),fields,prepared,revision,reason)
             db.execute("""insert into project_registers values (?,?,?,?,?,?,?)
                        on conflict(id) do update set title=excluded.title, fields=excluded.fields,
                        grouping=excluded.grouping, revision=excluded.revision, updated_at=excluded.updated_at,

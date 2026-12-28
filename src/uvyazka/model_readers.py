@@ -59,6 +59,10 @@ def reader_status(workspace):
     for fmt, row in rows.items():
         binary = row.pop('binary', None)
         row['revision'] = digest(binary) if binary and binary.is_file() else REVISION
+        if fmt == 'ifc':
+            row['revision'] += ':units-1'
+        if fmt == 'dxf':
+            row['revision'] += ':xyz-blocks-3'
         if fmt == 'dwg' and cad_deps.is_file():
             row['revision'] += ':'+digest(cad_deps)
             # Package version alone does not identify a locally patched decoder.
@@ -99,6 +103,9 @@ def ifc_data(source):
     import ifcopenshell
     import ifcopenshell.util.element
     model = ifcopenshell.open(str(source))
+    from .ifc_measures import extractor
+    measures = dict(total=0, unknown=0)
+    extract = extractor(model, measures)
     rows = []
     for element in model.by_type('IfcRoot'):
         cls = element.is_a()
@@ -125,13 +132,13 @@ def ifc_data(source):
         props = ifcopenshell.util.element.get_psets(element, should_inherit=False) if section not in ('relationships', 'systems') else {}
         container = ifcopenshell.util.element.get_container(element, should_get_direct=True) if section == 'elements' else None
         rows.append(obj(section, element.id(), getattr(element, 'Name', ''), cls,
-                        json_value({'attributes': info, 'property_sets': props}),
+                        json_value({'attributes': info, 'property_sets': props, 'measures': extract(props)}),
                         identifiers={'step_id': element.id(), 'global_id': getattr(element, 'GlobalId', None), 'tag': getattr(element, 'Tag', None)},
                         level=str(container.id()) if container else '',
                         evidence={'step_id': element.id(), 'schema': model.schema, 'property_path': ['properties']},
                         value_semantics='explicit_ifc; project units retained; geometry not measured'))
     units = [json_value(e.get_info(recursive=True)) for e in model.by_type('IfcUnitAssignment')]
-    return rows, {'status': 'partial', 'schema': model.schema, 'units': units, 'limitations': ['IFC metadata only; no geometry validation, linked-file opening or engineering acceptance.', 'Property-set numbers retain IFC project units; Tag is not automatically a Revit ElementId.']}
+    return rows, {'status': 'partial', 'schema': model.schema, 'measures': measures, 'units': units, 'limitations': ['IFC metadata only; no geometry validation, linked-file opening or engineering acceptance.', 'Raw values retained. Selected declared SI units normalized separately. Tag is not automatically a Revit ElementId.']}
 
 
 def dxf_data(source):
@@ -141,14 +148,17 @@ def dxf_data(source):
     for layer in drawing.layers:
         rows.append(obj('layers', layer.dxf.handle, layer.dxf.name, 'LAYER', json_value(layer.dxf.all_existing_dxf_attribs()), identifiers={'handle': layer.dxf.handle}))
     for block in drawing.blocks:
-        rows.append(obj('blocks', block.block_record_handle, block.name, 'BLOCK', {'name': block.name}, identifiers={'handle': block.block_record_handle}))
+        rows.append(obj('blocks', block.block_record_handle, block.name, 'BLOCK',
+                        {'name':block.name,'basePoint':list(block.block.dxf.base_point),'flags':block.block.dxf.flags,
+                         **({'insBase':list(drawing.header.get('$INSBASE',(0,0,0)))} if block.name.casefold()=='*model_space' else {})},
+                        identifiers={'handle': block.block_record_handle}))
         for entity in block:
             attrs = entity.dxf.all_existing_dxf_attribs()
             for key, val in list(attrs.items()):
                 if hasattr(val, 'xyz'):
                     attrs[key] = list(val.xyz)
             if entity.dxftype() == 'LWPOLYLINE':
-                attrs['points'] = [list(p) for p in entity.get_points()]
+                attrs['points'] = [[float(v) for v in p] for p in entity.get_points()]
             if entity.dxftype() == 'INSERT':
                 attrs['attributes'] = [a.dxf.all_existing_dxf_attribs() for a in entity.attribs]
             rows.append(obj('elements', entity.dxf.handle, attrs.get('text') or attrs.get('name') or '', entity.dxftype(), json_value(attrs),

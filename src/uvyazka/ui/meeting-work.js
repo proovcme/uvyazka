@@ -44,11 +44,12 @@
     const registerUrl = (register, record) => '/?' + new URLSearchParams({project, register, ...(record ? {record} : {})}) + '#registers';
     function sourceLinks(anchor) {
       if (!anchor) return '';
+      if (anchor.communications) return anchor.items.map(sourceLinks).join('<br>');
       const locator = anchor.locator;
       const label = locator.sheet ? `${locator.sheet}, строка ${locator.row}` : locator.pdf_page ? `Страница ${locator.pdf_page}` : `Фрагмент ${anchor.block}`;
       const payload = {doc_id:anchor.doc_id, sha256:anchor.sha256, parser_revision:anchor.parser, page_number:anchor.block};
       return `<button type="button" class="meeting-link" data-source="${escape(JSON.stringify(payload))}">${escape(label)}</button>
-        <a href="${escape(registerUrl('protocols', anchor.protocol_id))}">Карточка протокола</a>`;
+        <a href="${escape(registerUrl(anchor.register||'protocols', anchor.record||anchor.protocol_id))}">${escape(anchor.channel||'Карточка протокола')} ${escape(locator.start||'')}</a>`;
     }
     function matchingTasks(tasks, selection) {
       if (selection === 'closed') return tasks.filter(closed);
@@ -211,8 +212,12 @@
     function materialForm() {
       openDialog('Добавить материал совещания', `<form class="meeting-form">
         <div class="meeting-grid"><label>Тема<input maxlength="250" name="topic"></label><label>Дата встречи<input type="date" name="meeting_date"></label></div>
-        <label>Вид материала<select name="kind"><option>Протокол</option><option>Расшифровка</option></select></label>
-        <label>Файл<input type="file" name="file" accept=".pdf,.docx,.xlsx,.xlsm,.xls,.csv,.tsv,.txt,.md${runtime.audio_available ? ',audio/*,video/*,.webm,.m4a' : ''}"></label>
+        <label>Вид материала<select name="kind"><option>Протокол</option><option>Расшифровка</option><option>Телемост</option><option>Teams</option></select></label>
+        <label>Файл<input type="file" name="file" accept=".srt,.vtt,.pdf,.docx,.xlsx,.xlsm,.xls,.csv,.tsv,.txt,.md${runtime.audio_available ? ',audio/*,video/*,.webm,.m4a' : ''}"></label>
+        <p>Для Телемоста выберите «Субтитры.srt» из архива, для Teams — VTT. Укажите источник выше. Реплики появятся в поиске раздела «Требования и решения».</p>
+        <details><summary>Встреча из архива Телемоста в проекте</summary>
+          <label>Номер встречи вместо файла<input name="meeting_id" placeholder="ГГГГММДД-ЧЧММСС-000000"></label>
+          <p>Нужна папка встречи в telemost-mcp/Архив. Дату встречи укажите отдельно.</p></details>
         <p class="meeting-reason">${runtime.audio_available ? 'Запись расшифруется локально через GigaAM.' : 'Для записи нужен GigaAM и FFmpeg. Можно добавить готовую TXT-расшифровку.'}</p>
         <details><summary>Выбрать файл из документов проекта</summary><label>Поиск по имени файла<input type="search" name="document_query"></label>
         <button type="button" data-find-document>Найти документ</button><label>Документ<select name="doc_id"><option value="">Выберите файл</option></select></label></details>
@@ -222,7 +227,7 @@
       form.querySelector('[data-find-document]').addEventListener('click', async () => {
         try {
           const data = await request(path('/api/documents',{q:form.elements.document_query.value}));
-          docs = data.documents.filter(doc => doc.sha256 && ['.pdf','.docx','.xlsx','.xlsm','.xls','.csv','.tsv','.txt','.md'].includes(doc.extension));
+          docs = data.documents.filter(doc => doc.sha256 && ['.srt','.vtt','.pdf','.docx','.xlsx','.xlsm','.xls','.csv','.tsv','.txt','.md'].includes(doc.extension));
           form.elements.doc_id.innerHTML = '<option value="">' + (docs.length ? 'Выберите файл' : 'Подходящих файлов нет') + '</option>' +
             docs.map(doc => `<option value="${escape(doc.doc_id)}">${escape(doc.relative_path)}</option>`).join('');
         } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; }
@@ -230,9 +235,10 @@
       formHandler(form, async data => {
         const file = data.get('file'), selected = docs.find(doc => doc.doc_id === data.get('doc_id'));
         const values = {topic:data.get('topic'), meeting_date:data.get('meeting_date'), kind:data.get('kind')};
-        if (!file?.name && !selected) throw Error('Выберите файл совещания.');
-        if (file?.name && selected) throw Error('Оставьте один файл: новый или из проекта.');
-        const result = file?.name ? await request(path('/api/meetings/upload',{filename:file.name, topic:values.topic, date:values.meeting_date, kind:values.kind}),
+        const meeting_id=data.get('meeting_id').trim();
+        if ([file?.name,selected,meeting_id].filter(Boolean).length!==1) throw Error('Выберите один файл или укажите номер встречи Телемоста.');
+        const result = meeting_id ? await write('telemost',{meeting_id,topic:values.topic,meeting_date:values.meeting_date}) :
+          file?.name ? await request(path('/api/meetings/upload',{filename:file.name, topic:values.topic, date:values.meeting_date, kind:values.kind}),
           {method:'POST', headers:{'Content-Type':'application/octet-stream','X-Uvyazka-Token':runtime.write_token}, body:file}) :
           await write('register',{...values, doc_id:selected.doc_id, sha256:selected.sha256});
         dialog.close();
@@ -414,7 +420,8 @@ window.UvyazkaCalendar = (() => {
       const s=series.get(e.series),box=$('.mc-info');
       const info=[e.status,e.end?'до '+e.end:'',e.number?'№ '+e.number:'',e.recorded?'Запись с '+e.recorded:''].filter(Boolean);
       const addr=e.conference||(day>=today?s?.conference:'');
-      const sessionLink=joinURL.test(addr)?external(addr,addr.includes('zoom.us')?'Zoom':'Телемост'):'';
+      const teams=/^https:\/\/teams\.(?:microsoft\.com|live\.com)\/(?:l\/meetup-join|meet)\/[^\s<>\\]+$/i.test(addr)
+      const sessionLink=teams?external(addr,'Teams'):joinURL.test(addr)?external(addr,addr.includes('zoom.us')?'Zoom':'Телемост'):'';
       box.innerHTML='<p class="mc-meta">'+esc(info.join(' · '))+'</p>'+
         (e.basis?'<p class="'+(e.status==='Расхождение дат'?'mc-alert':'')+'">'+esc(e.basis)+'</p>':'')+
         (e.organizer?'<p>Организатор · '+esc(e.organizer)+'</p>':'')+

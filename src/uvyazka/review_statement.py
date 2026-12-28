@@ -71,7 +71,7 @@ def render_html(report):
         style = 'warn' if warning else ''
         title = f'<strong>{esc(row["title"])}</strong><small class="{style}">{status(row)}</small>'
         cells = [title, sources[0], ''.join(sources[1:]) or '—', esc(finding(row)), esc(action(row))]
-        lines.append('<tr>' + ''.join('<td>' + value + '</td>' for value in cells) + '</tr>')
+        lines.append(f'<tr id="unit-{esc(row["unit_id"])}">' + ''.join('<td>' + value + '</td>' for value in cells) + '</tr>')
     heading = ''.join(f'<th scope="col">{s}</th>' for s in HEADINGS)
     title = esc(report['title'])
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
@@ -81,6 +81,7 @@ def render_html(report):
 header,footer{{border-bottom:2px solid #006a6b;padding:12px 0;color:#006a6b}}
 h1{{line-height:1.2;font-size:26px;margin:20px 0 8px}}h1,p,header,td{{overflow-wrap:anywhere;white-space:pre-wrap}}
 section{{overflow:auto}}table{{border-collapse:collapse;table-layout:fixed;width:100%;min-width:880px}}
+tr:target{{background:#fff1cf;outline:2px solid #bc7922;outline-offset:-2px}}
 th{{background:#163446;color:white;text-align:left}}td,th{{border-bottom:1px solid #d5e0e4;padding:12px;vertical-align:top}}
 th:first-child{{width:16%}}th:nth-child(2),th:nth-child(3){{width:13%}}tr:nth-child(even){{background:#f1f6f7}}
 small,details{{display:block;font-size:.86em;margin-top:6px;color:#4f6672}}summary{{cursor:pointer}}

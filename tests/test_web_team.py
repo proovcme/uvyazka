@@ -99,6 +99,10 @@ def test_browser_rights_and_history(workspace):
         call(post,dict(edit,task=dict(name="C")),a,409)
         entry=call("/api/meetings/history"+scope+"&task_id="+task["id"],user=v)[0]["items"][0]
         assert entry['proposed_by']=="User one (one)" and entry['decided_by']=="User two (two)"
+        assert entry["decision_account"] == "two"
+        from uvyazka.im_journal import journal
+        latest = journal(workspace, "test", "meeting")["items"][0]
+        assert latest["account"] == "two" and latest["actor"] == "User two (two)"
         call("/api/sharing"+scope,dict(action="note",text="Message"),a)
         assert call("/api/sharing"+scope,user=v)[0]['notes'][0]['actor']=="User one (one)"
         events = call(feed,user=v)[0]

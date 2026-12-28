@@ -3,6 +3,8 @@ from .project_structure import ProjectStructure
 
 
 def register_tools(mcp,workspace):
+    from .lifecycle_tools import register_tools as register_lifecycle
+    register_lifecycle(mcp, workspace)
     read={'readOnlyHint':True,'idempotentHint':True}
     write={'readOnlyHint':False,'destructiveHint':False,'idempotentHint':False}
     from .review_work import ReviewWork
@@ -88,6 +90,16 @@ def register_tools(mcp,workspace):
         Changed sources/results become needs_recheck; explicitly refresh anchors and result to rebase.
         Notes-only updates preserve stale evidence. An identical request_id retries its saved receipt."""
         return ReviewWork(workspace,project_id).update(task_id,updates,expected_revision,request_id,reason,actor)
+
+    @mcp.tool(annotations=read)
+    def get_decision_readiness(project_id: str, verification: list[str], validation: list[str]) -> dict:
+        """Check selected review tasks before a decision. Supply two disjoint lists of task IDs
+        from get_review_tasks (20 total). Use verification for schema/completeness checks and
+        validation for requirements/design checks. Empty lists mean missing coverage.
+        Reads latest task revisions and checks actual source hashes. Inspect issues via
+        export_review_report with the returned task_id and revision. No approval or project-wide claim."""
+        from .decision_readiness import decision_readiness
+        return decision_readiness(workspace, project_id, verification, validation)
 
     @mcp.tool(annotations=read)
     def get_review_tasks(project_id: str,task_id: str | None=None,offset: int=0,limit: int=20,unit_offset: int=0,unit_limit: int=40,revision: int | None=None,verify_source: bool=True,query: str='',object_id: str | None=None) -> dict:

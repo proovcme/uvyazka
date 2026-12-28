@@ -24,7 +24,7 @@ test('workspace wires simple/parameter search, hidden rows, selection, reset and
   else throw Error('Unexpected fixture URL '+url);
   return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}});
  };
- const result=await build({entryPoints:[fileURLToPath(new URL('../src/main.ts',import.meta.url))],bundle:true,write:false,format:'esm',loader:{'.css':'empty'},define:{'import.meta.env.VITE_UVYAZKA_DEMO':'"0"'},plugins:[{name:'presentation-stubs',setup(build){
+ const result=await build({entryPoints:[fileURLToPath(new URL('../src/main.ts',import.meta.url))],bundle:true,write:false,format:'esm',loader:{'.css':'empty','.svg':'dataurl'},define:{'import.meta.env.VITE_UVYAZKA_DEMO':'"0"'},plugins:[{name:'presentation-stubs',setup(build){
   build.onResolve({filter:/^\.\/viewer$/},()=>({path:'viewer',namespace:'fixture'}));
   build.onResolve({filter:/^\.\/spatial-panel$/},()=>({path:'spatial',namespace:'fixture'}));
   build.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path==='spatial'?'export const spatialPanel=()=>({reset(){}});':`export class Viewer { constructor(){globalThis.__workspaceViewer=this;return new Proxy(this,{get:(o,k)=>k in o?o[k]:()=>{}});} visible=[];loads=0;load(){this.loads++;}show(ids){this.visible=[...ids];} }`,loader:'js'}));

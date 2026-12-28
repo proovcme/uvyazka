@@ -22,7 +22,7 @@
     };
     navigationBar.before(form);
     document.addEventListener('keydown', event => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k' && !document.querySelector('dialog[open]')) {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code==='KeyK' && !document.querySelector('dialog[open]')) {
         event.preventDefault(); input.focus(); input.select();
       }
     });

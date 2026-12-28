@@ -64,8 +64,17 @@ def test_saved_kit_run_preserves_sources_and_reports_staleness():
         assert result == kit.run('plant','coolers',selected)
         assert not result['counts']['discrepancy'] and result['counts']['missing']==18
         assert kit.get('plant',result['run_id'])['latest']['sources']['rd']['stale'] is False
+        from uvyazka.lifecycle import Lifecycle
+        ledger = Lifecycle(workspace, 'project')
+        ledger.save(title='Test', stage='RD', point='TPR', actor='Tester', reason='Synthetic',
+                    request_id='kit', expected_revision=0, records=[
+                        dict(id='test',kind='check',role='validation',basis='Test',title='Check',
+                             object_id='plant',kit_run=result['run_id'])])
+        state = ledger.read()['report']['external']['test']
+        assert not state['matched'] and state['kit']['counts']['missing'] == 18
         with connection(workspace.db_path('project'),readonly=True) as db:
             assert db.execute('select count(*) from equipment_kit_runs').fetchone()[0]==1
         path=inputs/'rd.pdf'
         path.write_bytes(path.read_bytes()+b'\n% revision')
         assert kit.get('plant',result['run_id'])['latest']['sources']['rd']['stale'] is True
+        assert ledger.read()['report']['external']['test']['stale']

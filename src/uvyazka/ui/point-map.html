@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Увязка · Карта точек XYZ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1600px;padding:3vw;background:#091322;color:#edf6ff;font:15px/1.5 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{color:#8eacc7}
+header b{color:#56e2cc;font-size:18px}
+h1{font-size:clamp(23px,3vw,34px);line-height:1.2;margin:20px 0 6px}
+#file{color:#aec1d6;overflow-wrap:anywhere}
+main{display:grid;grid-template-columns:minmax(0,1fr) 335px;gap:16px;margin:20px 0}
+section,aside{min-width:0;background:#101e31;border:1px solid #273c54;border-radius:16px;overflow:hidden}
+nav,footer{padding:14px}
+button,input{color:inherit;background:#182c44;border:1px solid #36506b;border-radius:9px;padding:9px 13px;font:inherit;font-size:14px;text-align:left}
+button{cursor:pointer}
+button:hover,button[aria-pressed=true]{color:#71f6df;background:#133f45;border-color:#48cdbb}
+button:focus-visible,input:focus-visible{outline:2px solid #ffca79}
+nav button:last-child{margin-left:auto}
+canvas{width:100%;height:clamp(400px,56vh,720px);display:block;cursor:crosshair;touch-action:none}
+footer,small,p,details{font-size:13px;color:#a7bacf}
+footer b{color:#ffd492}
+footer span{color:#58e3cf}
+aside{padding:16px;display:flex;flex-direction:column;gap:12px}
+h2{font-size:17px;margin:0;overflow-wrap:anywhere}
+#picked{border-left:3px solid #ffcb71;padding-left:13px}
+#coords{display:grid;gap:4px;padding-top:8px;font-size:17px}
+#coords div{display:flex;justify-content:space-between}
+#coords span{color:#a7bacf}
+#list{max-height:clamp(200px,36vh,530px);overflow:auto;display:grid;gap:6px;align-content:start}
+#list button{width:100%;overflow-wrap:anywhere}
+#list small{display:block}
+details{overflow-wrap:anywhere}
+input{width:100%}
+p{margin:0}
+@media(max-width:820px){main{grid-template-columns:1fr}canvas{height:42vh}nav,footer{gap:7px;padding:10px}button{font-size:13px;padding:8px}#coords{font-size:15px}}
+</style>
+<header><b>Увязка</b> / СОД　·　Снимок чертежа <a id="download" style="color:#56e2cc;margin-left:auto" hidden>Скачать карту ↓</a></header>
+<h1>Карта точек XYZ</h1><div id="file"></div>
+<main><section>
+<nav><button id="whole">Все точки</button><button id="blocks">Во вставках</button><button id="added" hidden>Новые пути</button><button id="fit">Вписать</button></nav>
+<canvas aria-label="План точек XY. Выбор точки доступен также в списке."></canvas>
+<footer><span>● Пространство модели</span><b>◇ В блоке</b> Колесо — масштаб · перетаскивание — сдвиг</footer>
+</section>
+<aside>
+<div id="picked"><small id="source"></small><h2 id="name"></h2><div id="coords"></div></div>
+<input id="search" type="search" placeholder="Найти блок или точку" aria-label="Найти блок или точку">
+<div id="list"></div>
+<small id="count"></small>
+</aside></main>
+<p id="comparison" style="color:#ffb093;margin-bottom:8px" hidden></p><p id="note"></p>
+<details><summary>Источник</summary><p id="hash"></p></details>
+<script type="application/json" id="data"><!--payload--></script>
+<script src="/point-map.js"></script></html>

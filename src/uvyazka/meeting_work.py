@@ -13,6 +13,7 @@ from .readers import SUPPORTED
 
 TASKS = "meeting-actions"
 PROTOCOLS = "protocols"
+MATERIAL_KINDS = {"Протокол", "Расшифровка", "Телемост", "Teams"}
 STATES = {"open": "В работе", "waiting": "Ждём ответ", "review": "На проверке",
           "paused": "На паузе", "agreed": "Согласовано", "done": "Выполнено"}
 TASK_FIELDS = dict(name="Поручение", topic="Тема", owner="Ответственный", due="Срок",
@@ -37,6 +38,14 @@ def _fields(labels):
 
 def _present(db, table):
     return db.execute("select 1 from sqlite_master where name=?", (table,)).fetchone() is not None
+
+
+def _raw_source(anchor):
+    if not anchor:
+        return None
+    if "communications" in anchor:
+        return {"communications": anchor["communications"]}
+    return {key: anchor[key] for key in ("doc_id", "sha256", "block", "protocol_id")}
 
 
 def _register(db, key, title, labels):
@@ -135,16 +144,19 @@ class MeetingWork:
 
     def register_source(self, doc_id, sha256, topic="", meeting_date="", kind="Протокол"):
         meeting_date = _clean_date(meeting_date)
-        if not isinstance(topic, str) or len(topic) > 250 or kind not in {"Протокол", "Расшифровка"}:
+        if not isinstance(topic, str) or len(topic) > 250 or kind not in MATERIAL_KINDS:
             raise ValueError("Уточните тему и вид материала совещания.")
         with connection(self.db_path) as db:
             self._init(db)
             doc = self._document(doc_id, sha256, db=db)
             if doc["extension"] not in SUPPORTED:
                 raise ValueError("Выберите протокол или текст расшифровки.")
+            if doc["extension"] in {".srt", ".vtt"} and doc["index_status"] != "text_indexed":
+                raise ValueError("Субтитры не прочитаны. Проверьте кодировку UTF-8 и интервалы.")
             keys = _register(db, PROTOCOLS, "Протоколы", PROTOCOL_FIELDS)
             for entry in db.execute("select row_id,source_path,sources from project_register_rows where register_id=?", (PROTOCOLS,)):
-                if any(source.get("sha256") == sha256 for source in json.loads(entry["sources"])):
+                if any(source.get("sha256") == sha256 and (kind not in {"Телемост", "Teams"} or
+                       source.get("path") == doc["relative_path"]) for source in json.loads(entry["sources"])):
                     return {"id": entry["row_id"], "doc_id": doc_id, "sha256": sha256, "reused": True}
             path = doc["relative_path"]
             row_id = "meeting-" + doc_id + "-" + sha256[:12]
@@ -157,6 +169,22 @@ class MeetingWork:
     def _source(self, db, source):
         if source is None:
             return None
+        if isinstance(source, dict) and set(source) == {"communications"}:
+            from .lifecycle_sources import resolve_source
+            links = source["communications"]
+            if not isinstance(links, list) or not 1 <= len(links) <= 12:
+                raise ValueError("Укажите до 12 фрагментов источников")
+            items = []
+            for ref in links:
+                try:
+                    item = resolve_source(self.workspace, self.project_id, db, ref)
+                except (ValueError, OSError) as exc:
+                    raise MeetingConflict("Сначала перепроверьте источник поручения") from exc
+                items.append(dict(path=item["path"], channel=item["channel"], register=ref["register_id"],
+                                  record=ref["row_id"], doc_id=ref["doc_id"], sha256=ref["sha256"],
+                                  parser=ref["parser_revision"], block=ref["block"],
+                                  locator=dict(start=item["start"], line=item["line"])))
+            return dict(communications=links, items=items)
         if not isinstance(source, dict) or set(source) != {"doc_id", "sha256", "block", "protocol_id"}:
             raise ValueError("Укажите протокол, версию файла и номер блока источника.")
         if type(source["block"]) is not int or source["block"] < 1:
@@ -177,7 +205,8 @@ class MeetingWork:
         values = _task_values(task)
         if not isinstance(reason, str) or len(reason) > 2000 or origin not in {"assistant", "human", "protocol"}:
             raise ValueError("Укажите основание изменения длиной до 2 000 символов.")
-        if source is not None and (not isinstance(source, dict) or set(source) != {"doc_id", "sha256", "block", "protocol_id"}):
+        if source is not None and (not isinstance(source, dict) or set(source) not in
+                                   ({"communications"}, {"doc_id", "sha256", "block", "protocol_id"})):
             raise ValueError("Укажите протокол, версию файла и номер блока источника.")
         proposal_id = request_id or uuid4().hex
         self.workspace.valid_id(proposal_id)
@@ -187,7 +216,7 @@ class MeetingWork:
             existing = db.execute("select state,payload from meeting_proposals where id=?", (proposal_id,)).fetchone()
             if existing:
                 prior = json.loads(existing["payload"])
-                prior_source = {key: prior["source"][key] for key in ("doc_id", "sha256", "block", "protocol_id")} if prior["source"] else None
+                prior_source = _raw_source(prior["source"])
                 proposed = prior.get("suggested", prior["after"])
                 if (values != proposed or prior["task_id"] != (task_id or new_id) or reason != prior["reason"]
                         or origin != prior["origin"] or source != prior_source):
@@ -209,7 +238,7 @@ class MeetingWork:
                        (proposal_id, payload["task_id"], encode(payload), now()))
             return {"id": proposal_id, "task_id": payload["task_id"], "state": "pending"}
 
-    def decide(self, proposal_id, decision, task=None, *, actor=None):
+    def decide(self, proposal_id, decision, task=None, *, actor=None, account=None):
         if decision not in {"accepted", "dismissed"}:
             raise ValueError("Выберите подтверждение или отклонение.")
         edited = _task_values(task) if task is not None and decision == "accepted" else None
@@ -236,22 +265,29 @@ class MeetingWork:
                 anchor = payload["source"]
                 sources = before["sources"][:] if before else []
                 if anchor:
-                    raw = {key: anchor[key] for key in ("doc_id", "sha256", "block", "protocol_id")}
+                    raw = _raw_source(anchor)
                     fresh = self._source(db, raw)
                     if fresh != anchor:
                         raise MeetingConflict("Разметка источника изменилась. Подготовьте предложение по новой версии.")
+                for anchor in (anchor.get("items", [anchor]) if anchor else []):
                     loc = anchor["locator"]
                     file_ref = {"path": anchor["path"], "sha256": anchor["sha256"],
                                 "note": f"Блок {anchor['block']}"}
+                    if anchor.get("channel"):
+                        address = loc.get("start") or (f"строка {loc['line']}" if loc.get("line") else "")
+                        file_ref["note"] = anchor["channel"] + " · " + (address or file_ref["note"])
                     file_ref.update({key: loc[key] for key in ("sheet", "row") if key in loc})
                     if "pdf_page" in loc:
                         file_ref["page"] = loc["pdf_page"]
                     sources = [file_ref, *(source for source in sources if source != file_ref)][:20]
                     db.execute("insert into project_register_links values(?,?,?,?,?) on conflict do nothing",
-                               (TASKS, row["task_id"], PROTOCOLS, anchor["protocol_id"], file_ref["note"]))
+                               (TASKS, row["task_id"], anchor.get("register", PROTOCOLS),
+                                anchor.get("record") or anchor["protocol_id"], file_ref["note"]))
                 save_confirmed_task(db, row["task_id"], payload["after"], sources)
             if actor:
                 payload["decided_by"] = actor
+            if account:
+                payload["decision_account"] = account
             db.execute("update meeting_proposals set state=?,payload=?,decided_at=? where id=?",
                        (decision, encode(payload), now(), proposal_id))
             return {"id": proposal_id, "task_id": row["task_id"], "state": decision}

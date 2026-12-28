@@ -146,9 +146,12 @@ with tempfile.TemporaryDirectory() as directory:
         from uvyazka.project_structure import ProjectStructure
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);source=root/'sources';source.mkdir()
-            (source/'table.csv').write_text('Pump,10\n',encoding='utf-8')
+            (source/'table.csv').write_text('Pump,10,pcs\n',encoding='utf-8')
             workspace=Workspace(root/'state');intake=ProjectIntake(workspace)
             job=intake.import_folder(source,background=False);result=intake.run(job['intake_id']);project=result['project_id']
+            from uvyazka.project_registers import ProjectRegisters
+            ProjectRegisters(workspace,project).save('objects','Objects',[dict(id='object',label='Object')],
+                                                     [dict(id='station',cells=['Station'])])
             params=StdioServerParameters(command=sys.executable,args=['-m','uvyazka.server'],env={**os.environ,'UVYAZKA_HOME':str(workspace.home),'PYTHONUTF8':'1'})
             async def call(session,name,args):
                 result=await session.call_tool(name,args);self.assertFalse(result.isError,result)
@@ -167,6 +170,8 @@ with tempfile.TemporaryDirectory() as directory:
                             await call(session,'save_structure_analysis',dict(project_id=project,analysis_id='pump',table_id=tid,title='Pump quantity',summary='Second column is a count.',data={'columns':{'2':'quantity'},'checks':[{'id':'count','status':'question','title':'Confirm quantity basis'}]},reader='model',request_id='model-analysis',evidence_cells=[table['rows'][0][1]['cell_id']]))
                             original=table['table']['source']
                             anchor={k:original[k] for k in ('doc_id','sha256')}
+                            picked=await call(session,'list_lifecycle_volume_rows',dict(project_id=project,**anchor))
+                            self.assertEqual(picked["items"][0]["cells"]["2"]["value"],"10")
                             await call(session,'create_review_task',dict(project_id=project,task_id='resume',title='Pump review',scope='One selected row; remaining project unreviewed.',units=[dict(id='pump',title='Pump',sources=[anchor])],request_id='task-create'))
                             await call(session,'update_review_task',dict(project_id=project,task_id='resume',updates=[dict(unit_id='pump',state='reviewed',result=dict(analysis_id='pump',reader='model',revision=1,check_id='count'))],expected_revision=1,request_id='task-progress',reason='Read selected source'))
                             await call(session,'save_structure_analysis',dict(project_id=project,analysis_id='source-only',table_id=None,title='Original source',summary='No table anchor required.',data={'checks':[{'status':'unchecked','title':'Connection path'}]},reader='model',request_id='source-analysis',related_sources=[dict(doc_id=original['doc_id'],sha256=original['sha256'],reason='Registered original')]))
@@ -178,6 +183,91 @@ with tempfile.TemporaryDirectory() as directory:
                             work=await call(session,'get_review_tasks',dict(project_id=project,task_id='resume'))
                             self.assertEqual(work['counts']['reviewed'],1);self.assertEqual(work['outcomes']['question'],1)
                             self.assertFalse(work['accepted']);self.assertEqual(work['status'],'reviewed_with_findings')
+                            readiness = await call(session, 'get_decision_readiness', dict(
+                                project_id=project, verification=[], validation=['resume']))
+                            self.assertEqual(readiness['status'], 'needs_attention')
+                            self.assertEqual(readiness['groups']['verification']['status'], 'missing')
+                            self.assertEqual(readiness['groups']['validation']['tasks'][0]['issues'][0]['reason'], 'question')
+                            lifecycle = await call(session, 'lifecycle_schema', {})
+                            scope = dict(project_id=project, plan_id='station-plan')
+                            sources = await call(session, 'search_lifecycle_sources', dict(project_id=project, channel='teams'))
+                            self.assertEqual(sources['items'], [])
+                            cycle = dict(phase="Design", object_stage="PD", model_cycle="Review")
+                            await call(session, 'create_lifecycle_plan', dict(**scope, object_id='station',
+                                name='Reserve', stage='Design', point='TPR', owner='Tester', cycle=cycle))
+                            await call(session, 'save_lifecycle', dict(**scope, title='Plan', stage='Design',
+                                point='TPR', actor='model', request_id='first', expected_revision=0,
+                                records=lifecycle['examples'], reason='Test'))
+                            plans = await call(session, 'list_lifecycle_plans', dict(project_id=project, object_id='station'))
+                            self.assertEqual(plans['items'][0]['head'], 1)
+                            self.assertEqual(plans['items'][0]['cycle']['model_cycle'], 'Review')
+                            decisions = await call(session, 'review_lifecycle_decisions', dict(project_id=project))
+                            self.assertEqual(decisions["items"], [])
+                            self.assertEqual((await call(session, 'get_lifecycle', scope))['plan']['name'], 'Reserve')
+                            bi = await call(session, 'get_project_bi', dict(**scope, metric='decision'))
+                            self.assertEqual(bi["items"][0]["plan_id"], scope["plan_id"])
+                            changes = await call(session, 'get_project_bi', dict(**scope, compare_to='2000-01-01'))
+                            self.assertEqual(changes["items"][0]["change"], "unknown")
+                            self.assertEqual((await call(session, 'get_project_bi', dict(**scope, view='repeats')))["items"], [])
+                            weeks = await call(session, 'get_project_bi', dict(**scope, view='weekly', weeks=4))
+                            self.assertEqual(len(weeks["items"]),4)
+                            edition = await call(session, 'save_project_report', dict(**scope, request_id='report1',
+                                author='QA', title='Report', recipient='Test', distribution='Internal',
+                                compare_to='2000-01-01', as_of=weeks['date']))
+                            report = await call(session,'get_project_reports',dict(project_id=project,edition=edition['edition']))
+                            self.assertEqual(report['data']['plans'][0]['revision'],1)
+                            await call(session, "record_report_action", dict(project_id=project,actor="Test",request_id="rule",
+                                action="schedule",fields=dict(first=weeks["date"],frequency="weekly",owner="QA",recipient="Test",title="Week")))
+                            control = await call(session, "get_report_control", dict(project_id=project))
+                            self.assertEqual(control["calendar"][0]["status"],"today")
+                            self.assertEqual((await call(session,"get_cde_sources",dict(project_id=project)))["sources"],[])
+                            book = await call(session, 'get_lifecycle_passport', scope)
+                            self.assertEqual(book['schema'], 'uvyazka.passport/1')
+                            history = await call(session, 'lifecycle_journal', scope)
+                            self.assertIsNone(history['items'][0]['account'])
+                            impacts = await call(session, 'list_lifecycle_impacts', dict(**scope,revision=1))
+                            self.assertEqual(impacts['pending'], 0)
+                            volume_meta = dict(**scope,title="Work",stage="Design",point="TPR",actor="model",reason="Test")
+                            await call(session,"save_lifecycle",dict(**volume_meta,expected_revision=1,request_id="row-card",
+                                records=[dict(id="pumps",title="Install pumps",basis="Test",kind="work",unit="pcs")]))
+                            line = dict(**anchor,parser_revision=picked["parser_revision"],page_number=1,
+                                        cells=dict(position="1",quantity="2",unit="3"),role="quantity",
+                                        edition=1,document_number="BoQ")
+                            await call(session,"save_lifecycle",dict(**volume_meta,expected_revision=2,request_id="row-link",
+                                records=[],volume_selection=dict(work_id="pumps",volumes_on="2026-03-31",lines=[line],remove=[])))
+                            checked = await call(session,"get_lifecycle",scope)
+                            self.assertEqual(checked["report"]["external"]["pumps"]["statement"]["totals"]["quantity"],"10")
+                            await call(session,"save_lifecycle",dict(**volume_meta,expected_revision=3,request_id="check-package",
+                                records=[dict(id="fields",kind="exchange_rule",target_kind="work",min_count="1",
+                                              required_fields="owner,unit",title="Fields",basis="Synthetic")]))
+                            package = await call(session,"get_lifecycle",scope)
+                            self.assertEqual(package["report"]["quality"]["exchange"]["fields"]["count"],1)
+                            self.assertIn("energy_option", lifecycle["appraisal"]["kinds"])
+                            source = dict(document=dict(**anchor, locator="R2"), owner="Reviewer", basis="Example")
+                            await call(session, "save_lifecycle", dict(**volume_meta,expected_revision=4,
+                                request_id="compare-equipment", records=[
+                                    dict(id="ea", kind="equipment", title="Pump 1", model="A", depends=["r1"], **source),
+                                    dict(id="eb", kind="equipment", title="Pump 2", model="B", depends=["r1"], **source),
+                                    dict(id="master", kind="master_item", title="Pump", item_code="1", dictionary="List",
+                                         depends=["ea","eb"], **source)]))
+                            details = (await call(session,"get_lifecycle",scope))["report"]["appraisal"]["masters"]["master"]
+                            self.assertEqual(details["models"], {"ea":"A", "eb":"B"})
+                            self.assertTrue(details["conflict"] and details["recheck"])
+                            inventory = await call(session, "lifecycle_stock_at",
+                                dict(**scope,revision=5,through="2026-04-30"))
+                            self.assertEqual(inventory["batches"], {})
+                            self.assertIn("batch_hold",lifecycle["supply"]["kinds"])
+                            config = await call(session, 'save_lifecycle', dict(
+                                project_id=project, title='Synthetic', stage='Design', point='TPR', actor='model',
+                                reason='Protocol test', request_id='config-test', expected_revision=0,
+                                records=lifecycle['examples'] + [dict(id='result', kind='check', title='Pump',
+                                    basis='Synthetic', depends=['d1'], role='validation', task_id='resume')]))
+                            self.assertEqual(config['revision'], 1)
+                            check = await call(session, 'get_lifecycle', dict(project_id=project, focus='r1', compare_to=0))
+                            self.assertEqual(check['trace']['downstream']['result'], ['r1', 'd1', 'result'])
+                            self.assertEqual(check['workflow']['step'], 'resolve')
+                            lessons = await call(session, 'search_lifecycle_lessons', dict(projects=[project], query='pump'))
+                            self.assertEqual(lessons['items'], [])
                             exported=await call(session,'export_review_report',dict(project_id=project,task_id='resume',format='json'))
                             report=json.loads(exported['content']);self.assertEqual(len(report['rows']),1)
                             self.assertEqual(report['rows'][0]['detail'],'');self.assertEqual(report['outcomes']['question'],1)

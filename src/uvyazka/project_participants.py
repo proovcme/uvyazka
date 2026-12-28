@@ -57,7 +57,7 @@ class ProjectParticipants:
             db.execute('begin immediate')
             db.execute(SQL)
             if id:
-                current = db.execute('select revision from file_register_participants where id=?',(id,)).fetchone()
+                current = db.execute('select * from file_register_participants where id=?',(id,)).fetchone()
                 if current is None or current['revision']!=revision:
                     raise ValueError('Запись участия изменилась. Обновите список.')
                 duplicate = db.execute('select id from file_register_participants where '+
@@ -74,4 +74,7 @@ class ProjectParticipants:
                 if not cursor.rowcount:
                     raise ValueError('Такая связь уже есть в процессе')
                 revision = 1
+            from .im_journal import mutation
+            mutation(db,"participant",id,data["name"],{k:current[k] for k in FIELDS} if revision>1 else {},
+                     data,revision=revision)
         return dict(id=id,revision=revision,**data)

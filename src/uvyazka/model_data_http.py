@@ -20,7 +20,9 @@ def serve_get(handler, workspace, token, path, q):
         return True
     service = ModelData(workspace)
     project = q.get('project_id', '')
-    if path == '/api/models/documents':
+    if path == '/api/models/snapshot':
+        result = service.dataset(project, q['dataset_id'])
+    elif path == '/api/models/documents':
         result = service.documents(project, q.get('q', ''), int(q.get('offset', 0)))
     elif path == '/api/models/datasets':
         result = service.list(project, int(q.get('offset', 0)), int(q.get('limit', 20)))

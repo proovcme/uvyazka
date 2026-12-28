@@ -94,6 +94,11 @@ def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_faile
                 continue
             status = "pending" if supported else "unsupported"
             if row:
+                from .im_journal import mutation
+                mutation(db,"file",doc_id,relative,
+                         dict(sha256=row["sha256"],parser_revision=row["parser_revision"],
+                              available=row["index_status"]!="source_missing"),
+                         dict(sha256=sha,parser_revision=revision,available=True),reason="Повторная индексация")
                 # Invalidate search immediately; immutable pages/observations remain traceable.
                 ids = [r[0] for r in db.execute("select chunk_id from chunks where doc_id=?", (doc_id,))]
                 db.executemany("delete from chunk_fts where rowid=?", [(i,) for i in ids])
@@ -120,6 +125,10 @@ def scan(workspace: Workspace, project_id: str, limit: int = 100, *, retry_faile
                 if relative != prefix and not relative.startswith(prefix + "/"):
                     continue
             if row["doc_id"] not in seen:
+                if row["index_status"] != "source_missing":
+                    from .im_journal import mutation
+                    mutation(db,"file",row["doc_id"],row["relative_path"],dict(available=True),
+                             dict(available=False),reason="Файл отсутствует при индексации")
                 ids = [r[0] for r in db.execute("select chunk_id from chunks where doc_id=?", (row["doc_id"],))]
                 db.executemany("delete from chunk_fts where rowid=?", [(i,) for i in ids])
                 db.execute("delete from chunks where doc_id=?", (row["doc_id"],))

@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 
 from .outlook_mail import make_reference, parse_reference
+from .outlook_delivery import headers,linked,kind
+from .outlook_dsn import extract
 
 
 _STORE_PROVIDER_KINDS = {
@@ -135,13 +137,15 @@ class OutlookMAPI:
     def metadata_tags(self):
         t = self.tags
         return (t.PR_ENTRYID, t.PR_SUBJECT_W, t.PR_SENDER_NAME_W, t.PR_SENDER_EMAIL_ADDRESS_W,
-                self.smtp, self.internet_id, t.PR_DISPLAY_TO_W, t.PR_DISPLAY_CC_W,
+                self.smtp, self.internet_id, 0x1042001F, 0x1046001F, t.PR_DISPLAY_TO_W, t.PR_DISPLAY_CC_W,
                 t.PR_MESSAGE_DELIVERY_TIME, t.PR_CLIENT_SUBMIT_TIME, t.PR_HASATTACH, t.PR_MESSAGE_CLASS_W)
 
     def metadata(self, row, reference):
         t = self.tags
         return {
             "reference": reference, "message_id": row.get(self.internet_id, ""),
+            "in_reply_to":row.get(0x1042001F,""),"original_id":row.get(0x1046001F,""),
+            "message_class":row.get(t.PR_MESSAGE_CLASS_W,""),
             "subject": row.get(t.PR_SUBJECT_W, ""), "sender": row.get(t.PR_SENDER_NAME_W, ""),
             "sender_address": row.get(self.smtp) or row.get(t.PR_SENDER_EMAIL_ADDRESS_W, ""),
             "to": row.get(t.PR_DISPLAY_TO_W, ""), "cc": row.get(t.PR_DISPLAY_CC_W, ""),
@@ -197,7 +201,7 @@ class OutlookMAPI:
                 return
             count["examined"] += 1
             message_entry = row.get(t.PR_ENTRYID)
-            if not message_entry or not row.get(t.PR_MESSAGE_CLASS_W, "").casefold().startswith("ipm.note"):
+            if not message_entry or not row.get(t.PR_MESSAGE_CLASS_W, "").casefold().startswith(("ipm.note","report.")):
                 continue
             info = self.metadata(row, make_reference(entry, message_entry))
             primary_date = self.timestamp(row.get(tag))[:10]
@@ -210,6 +214,17 @@ class OutlookMAPI:
             if ((args["from_date"] and day < args["from_date"])
                     or (args["to_date"] and (not day or day > args["to_date"]))):
                 continue
+            if args.get("reply_to"):
+                if direction!="in" or not (linked(info,args["reply_to"]) or kind(info) in ("failed","report")):
+                    continue
+                message=store.OpenEntry(message_entry,None,0)
+                self.transport(message,info)
+                if info.get("has_attachments") and kind(info) in ("failed","report"):
+                    self.reports(message,info,self.attachment_rows(message))
+                    if info.get("dsn",{}).get("partial"):
+                        count["limited"]=True
+                if not linked(info,args["reply_to"]):
+                    continue
             sender = normalize_text(info["sender"] + " " + info["sender_address"])
             if args["sender"] and args["sender"] not in sender:
                 continue
@@ -262,18 +277,41 @@ class OutlookMAPI:
                        "method": row.get(t.PR_ATTACH_METHOD), "mime_type": row.get(0x370E001F, ""),
                        "hidden": bool(row.get(0x7FFE000B))}
 
+    def reports(self,message,info,attachments):
+        def load(item,limit):
+            try:
+                entry=message.OpenAttach(item["number"],None,0)
+                if item["method"]==5:
+                    original=entry.OpenProperty(self.tags.PR_ATTACH_DATA_OBJ,self.mapi.IID_IMessage,0,0)
+                    return self.read_properties(original,(self.internet_id,)).get(self.internet_id,"")
+                if item["method"]==1:
+                    stream=entry.OpenProperty(self.tags.PR_ATTACH_DATA_BIN,self.com.IID_IStream,0,0)
+                    return stream.Read(limit+1)
+            except self.com.com_error:
+                return None
+        extract(info,attachments,load)
+
+    def transport(self,message,info):
+        raw=self.read_properties(message,(0x007D001F,)).get(0x007D001F)
+        for k,v in headers(raw).items():
+            if v and not info.get(k):
+                info[k]=v
+
     def open_message(self, session, reference):
         store_id, entry_id = parse_reference(reference)
         store = self.open_store(session, store_id)
         message = store.OpenEntry(entry_id, None, 0)
         info = self.metadata(self.read_properties(message, self.metadata_tags()), reference)
+        self.transport(message,info)
         return store, message, info
 
     def read(self, session, args):
         store, message, info = self.open_message(session, args["reference"])
         body = self.body(message)
         offset, length = args["offset"], args["max_chars"]
-        return {**info, "attachments": list(self.attachment_rows(message)),
+        attachments=list(self.attachment_rows(message))
+        self.reports(message,info,attachments)
+        return {**info, "attachments": attachments,
                 "recipients": self.recipients(message),
                 "body": body[offset:offset + length], "body_length": len(body),
                 "next_offset": offset + length if offset + length < len(body) else None}
@@ -350,7 +388,7 @@ class OutlookMAPI:
                 if remaining < 0:
                     raise ValueError("Превышен объём выгрузки Outlook. Разделите письма на несколько пакетов.")
                 attachment["file"] = name
-            result.append({**info, "attachments": attachments})
+            result.append({**info, "attachments": attachments, "recipients":recipients})
         return result
 
 

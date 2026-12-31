@@ -57,7 +57,7 @@ def main():
     parser.add_argument('--revision', required=True)
     parser.add_argument('--release', required=True, help='Unique release name, e.g. 20261022-0123456789ab')
     parser.add_argument('--root', type=Path, default=Path('/var/www/uvyazka'))
-    parser.add_argument('--url', default='https://locia.work/uvyazka/')
+    parser.add_argument('--url', required=True)
     args = parser.parse_args()
     assert len(args.revision) == 40 and all(c in '0123456789abcdef' for c in args.revision)
     assert args.release and all(c in '0123456789abcdefghijklmnopqrstuvwxyz-' for c in args.release)

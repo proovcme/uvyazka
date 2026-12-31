@@ -74,7 +74,7 @@ buildingSMART International**, из [Community Sample Test Files](https://github
 В GIF изменены представление, цвета и состояние элементов для демонстрации.
 Сам IFC в репозиторий не включён. Это иллюстрация 0.4, не запись всех функций 0.5.
 
-Статическое демо locia.work/uvyazka включает опубликованные данные **BSI (2020)
+Статическая сборка включает опубликованные данные **BSI (2020)
 "Medical-Dental Test Files," buildingSMART International**, из
 [Community Sample Test Files](https://github.com/buildingsmart-community/Community-Sample-Test-Files/tree/7ddf57a201f88a0c213d5322b02ed15e94a60a40/IFC%202.3.0.1%20%28IFC%202x3%29/Medical-Dental%20Clinic),
 CC BY 4.0: архитектура, ОВ и ЭОМ. Изменения: триангуляция IFC в ModelPackage,

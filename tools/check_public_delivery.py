@@ -62,7 +62,7 @@ def check(base,timeout=60,revision=None,large=False,all_models=False,all_files=F
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('url',nargs='?',default='https://locia.work/uvyazka/')
+    parser.add_argument('url',help='Base URL of the static build to verify')
     parser.add_argument('--revision');parser.add_argument('--timeout',type=float,default=60)
     parser.add_argument('--large',action='store_true',help='Also fetch model, geometry, RVT and compute runtimes')
     parser.add_argument('--all-models',action='store_true',help='Verify every catalogued model, including the federation')

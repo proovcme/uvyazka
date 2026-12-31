@@ -69,6 +69,6 @@ def main():
             raise ValueError('Git changed the artifact bytes: '+name)
     run('git','commit','-m','Publish browser demo '+manifest['revision'][:12],cwd=stage)
     if args.push:subprocess.run(['git','push','origin','HEAD:gh-pages'],cwd=stage,check=True)
-    print(json.dumps({'source_revision':manifest['revision'],'deployment_commit':run('git','rev-parse','HEAD',cwd=stage),'files':len(files),'pushed':args.push,'url':'https://proovcme.github.io/uvyazka/'}))
+    print(json.dumps({'source_revision':manifest['revision'],'deployment_commit':run('git','rev-parse','HEAD',cwd=stage),'files':len(files),'pushed':args.push}))
 
 if __name__=='__main__':main()

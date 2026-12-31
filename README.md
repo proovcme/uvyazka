@@ -19,7 +19,7 @@ MCP, он сможет продолжить ту же проверку по со
 
 ![Сводная IFC-модель клиники в 3D-вьювере Увязки. Слева дерево модели, справа свойства выбранной стены](docs/assets/readme-clinic.jpg)
 
-*В [веб-демо](https://locia.work/uvyazka/) выберите «Клиника · сводная АР + ОВ + ЭОМ».
+*На снимке показана сводная модель клиники (АР, ОВ и ЭОМ).
 [Medical-Dental Test Files](docs/DEPENDENCIES.md#демонстрационные-материалы) — BSI (2020),
 buildingSMART International, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
@@ -91,7 +91,7 @@ buildingSMART International, [CC BY 4.0](https://creativecommons.org/licenses/by
 | С чего начать | Что вы получите |
 | --- | --- |
 | [Скачать Увязку для Windows x64](https://github.com/proovcme/uvyazka/releases) | Выберите `*_x64-setup.exe` нужного выпуска. [Настольное приложение](docs/DESKTOP.md) включает локальную панель и MCP. |
-| [Открыть веб-демо](https://locia.work/uvyazka/) | [Отдельная сборка вьювера](docs/PUBLIC_DEMO.md) для работы с моделями, чертежами и спецификациями в браузере. [Галерея](docs/SCREENSHOTS.md). |
+| [Посмотреть галерею](docs/SCREENSHOTS.md) | Снимки вьювера, чертежей и спецификаций. |
 | Запустить из исходников | Текущая версия из `main`. Совещания, импорт графиков Microsoft Project и сверка по точкам появились после [выпуска 0.4.0-alpha.5](https://github.com/proovcme/uvyazka/releases/tag/v0.4.0-alpha.5). |
 
 Для запуска из исходников нужны Git, Python 3.11+ и [uv](https://docs.astral.sh/uv/).
